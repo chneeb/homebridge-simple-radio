@@ -6,8 +6,9 @@
   "type": "module",
   "main": "dist/index.js",
   "files": [
-    "dist",
-    "config.schema.json"
+    "dist/**/*.js",
+    "config.schema.json",
+    "CHANGELOG.md"
   ],
   "license": "MIT",
   "keywords": [
@@ -24,7 +25,8 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test test/*.test.ts",
-    "dev": "npm run build && homebridge -D -I -U ./dev -P ."
+    "dev": "npm run build && homebridge -D -I -U ./dev -P .",
+    "prepack": "npm run build && npm test"
   },
   "devDependencies": {
     "@types/node": "22.20.8",
@@ -36,5 +38,6 @@
     "@apple-protocols/airplay": "1.0.0-beta.2",
     "@apple-protocols/core": "1.0.0-beta.2",
     "mpg123-decoder": "1.0.3"
-  }
+  },
+  "author": "chneeb"
 }

@@ -1,73 +1,190 @@
 # homebridge-simple-radio
 
 Internet radio stations as HomeKit switches, played on a HomePod mini via AirPlay 2.
-"Hey Siri, turn on Bayern 3."
 
-> **Status:** the real AirPlay 2 adapter is implemented and passes a silent end-to-end test on a HomePod mini.
-> Not yet done: a listening test and a long-running test. See the [implementation plan](homebridge-simple-radio-implementation-plan.md) and [`poc/`](poc/README.md).
+> "Hey Siri, turn on Bayern 3." · "Hey Siri, stop."
 
-## Layout
+Each configured station shows up in the Home app as a switch. Turning one on streams that station
+to your HomePod; turning on another switches over; turning it off (or saying "Hey Siri, stop")
+stops it. Everything runs inside Homebridge in Node.js: no Python, no separate audio server, no
+native binaries.
 
-| Path | Purpose |
-|---|---|
-| `src/config.ts` | Validates the config. Bad stations are skipped with an error; only unusable configs are fatal. |
-| `src/adapter.ts` | `AirPlayAdapter` interface: the only thing the HomeKit side knows about AirPlay |
-| `src/airplay/airplay2-adapter.ts` | Real adapter: MP3 stream → PCM → HomePod via `@apple-protocols/airplay` |
-| `src/airplay/mp3-radio-source.ts` | HTTP MP3 → `mpg123-decoder` (WASM) → 44.1 kHz s16be with buffering |
-| `src/mock-adapter.ts` | Fake adapter. URLs containing `fail` fail to start, for trying out error handling. |
-| `scripts/airplay-smoke.ts` | End-to-end check against a real HomePod, silent by default |
-| `src/radio-manager.ts` | One active station per HomePod; requests are serialized |
-| `src/station-accessory.ts` | One HomeKit Switch per station |
-| `src/platform.ts` | Dynamic platform: stable UUIDs, restore, add and remove |
-| `poc/` | Standalone AirPlay 2 / MP3 proof of concept |
+## Requirements
 
-## Behaviour
+- **Homebridge 2.x** on **Node.js 22.20+ or 24**.
+- An **AirPlay 2 HomePod** on the **same network** as Homebridge. Tested on a HomePod mini.
+  Discovery uses mDNS (Bonjour), so it must reach the Homebridge host.
+- **MP3 streams.** AAC, Ogg and playlist URLs (`.m3u`, `.pls`) are not supported in this version.
+- On the HomePod, in Home app → HomePod settings → **Allow Speaker & TV Access**:
+  "Everyone" or "Anyone on the Same Network". No pairing or PIN is needed, the same as an iPhone on your network.
 
-- Switching stations starts the new one first, then stops the old one. A station that fails to start (bad URL, server down) leaves the current one playing.
-- If several requests arrive at once, only the last one starts.
-- Turning off a station that is not playing does nothing, so a stale switch never stops another station.
-- If a station fails to start, the switch goes back to off and Home shows "No Response" for that request.
-- If a stream ends on its own (server gone, or the HomePod taken over), its switch turns off.
-- "Hey Siri, stop" or "pause" on the HomePod (or pause in Control Center) stops the station and turns its switch off. Verified with English "stop" and German "aus"; Siri sends the same command in any language. The HomePod doesn't stop AirPlay audio itself; it sends the sender a pause command, which the plugin treats as stop. Pause commands in a stream's first 3 s are ignored, because the HomePod sends one by itself on takeover.
-- Renaming a station in the Home app sticks across restarts. The config name is only pushed to Home when a station is first added, or when its name in the config changes.
-- Nothing plays after a Homebridge restart.
-- The accessory identity is the station's `id`, or its name if there is no `id`, so reordering stations keeps their rooms and automations. Set `id` before you rename a station.
+### Network notes
+
+- **Docker:** run the Homebridge container with `network_mode: host`, or discovery and the audio
+  stream will not work.
+- **Firewall on the Homebridge host:** the HomePod connects back over UDP, for timing and for
+  requests to resend lost audio. Allow incoming UDP from the HomePod's address. Outgoing TCP to port 7000 and
+  HTTP(S) to the radio stations must be allowed.
+- Bandwidth: one radio stream in (128–192 kbit/s) and uncompressed audio out on the LAN (~1.4 Mbit/s).
+
+## Installation
+
+### From the package file
+
+Until the plugin is published on npm, install the package file (`homebridge-simple-radio-0.1.0.tgz`).
+
+**Homebridge UI / hb-service** (Raspberry Pi image, most setups). Copy the file to the Homebridge host, then:
+
+```sh
+sudo hb-service add /path/to/homebridge-simple-radio-0.1.0.tgz
+```
+
+Restart Homebridge afterwards (UI: ⋮ → Restart).
+
+**Plain npm install** (Homebridge installed globally):
+
+```sh
+sudo npm install -g /path/to/homebridge-simple-radio-0.1.0.tgz
+```
+
+**Docker** (`homebridge/homebridge` image): put the file in the mounted config folder and run
+`npm install /homebridge/homebridge-simple-radio-0.1.0.tgz` in the container's `/homebridge`
+folder, or use the UI's terminal. Then restart the container.
+
+### From source
+
+```sh
+git clone <this repository> && cd homebridge-simple-radio
+npm install
+npm pack            # builds and writes homebridge-simple-radio-0.1.0.tgz
+```
+
+Then install the `.tgz` as above.
 
 ## Configuration
+
+In the Homebridge UI, open **Plugins → Simple Radio → Settings** and fill in the form. In
+`config.json`, add a platform:
 
 ```json
 {
   "platform": "SimpleRadio",
   "name": "Simple Radio",
-  "adapter": "airplay",
   "volume": 35,
   "target": { "name": "Living-Room" },
   "stations": [
+    { "name": "Radio Gong", "url": "https://radiogong-live.cast.addradio.de/radiogong/live/mp3/high" },
+    { "name": "Antenne Bayern", "url": "https://stream.antenne.de/antenne" },
     { "name": "Bayern 3", "url": "https://dispatcher.rndfnk.com/br/br3/live/mp3/mid" }
   ]
 }
 ```
 
-Only MP3 streams are supported. `target.address` can be used in place of or alongside `target.name`.
-`volume` (0–100, default 35) is the HomePod volume set when a station starts, mapped onto AirPlay's -30…0 dB range. 0 mutes.
-`adapter` defaults to `airplay`; `mock` plays nothing.
+| Option | Required | Description |
+|---|---|---|
+| `target.name` | yes* | The HomePod's AirPlay name, e.g. `Living-Room`. At startup the log lists the receivers it can see if the name doesn't match. |
+| `target.address` | yes* | The HomePod's IP address. Skips discovery; useful if the name is ambiguous or mDNS is blocked. Give it a fixed DHCP lease. |
+| `stations[].name` | yes | Shown in Home and used by Siri. Names that are easy to say work best ("Radio Gong", not "Radio Gong 96.3"). |
+| `stations[].url` | yes | An `http://` or `https://` **MP3** stream URL |
+| `stations[].id` | no | Stable identity for the switch. Set it before renaming a station in the config to keep its room, scenes and automations. |
+| `volume` | no | 0–100, default 35. The HomePod volume when a station starts; 0 mutes. |
+| `adapter` | no | `airplay` (default) or `mock`. `mock` plays nothing and is for testing. |
 
-No pairing is needed: the plugin uses AirPlay's transient pairing, like an iPhone on the same network.
-If the HomePod's "Allow Speaker & TV Access" setting is restricted, set it to "Anyone on the Same Network".
+\* `target.name` or `target.address`, or both.
+
+**Finding stream URLs:** the station's website often lists them under "Webradio" or
+"Stream-URL". [radio-browser.info](https://www.radio-browser.info) lists many stations with their
+direct URLs; pick an MP3 one. A URL is right if it starts playing in a browser tab or VLC.
+
+## Using it
+
+- **Home app:** tap a station's switch. Only one station plays at a time. Turning on another
+  station switches over, and the previous switch turns off by itself.
+- **Siri:** "Hey Siri, turn on Bayern 3" / "turn off Bayern 3". On the HomePod, **"Hey Siri,
+  stop"** also works (in German, "Hey Siri, aus"). Say "turn on", not "play": "play Bayern 3"
+  makes Siri use its own radio service.
+- **Renaming:** renaming a switch in the Home app sticks; the plugin won't overwrite it.
+- **Automations and scenes:** stations are ordinary switches, e.g. "Bayern 3 on at 7:00".
+- After a Homebridge restart, nothing plays until a switch is turned on.
+
+## Troubleshooting
+
+| Symptom | What to check |
+|---|---|
+| `AirPlay receiver "…" not found. Visible receivers: …` | Use one of the listed names in `target.name`, or set `target.address`. If the list is empty, mDNS doesn't reach Homebridge: check Docker `network_mode: host` and the VLAN. |
+| `… did not answer within 10s` | The HomePod is off or unreachable, or "Allow Speaker & TV Access" is restricted. |
+| `Unsupported stream type "audio/aac"` (or `text/html`, `mpegurl`) | Not an MP3 stream, or a playlist or web page. Find the station's direct MP3 URL. |
+| `Server answered 404` / `Could not connect: … ENOTFOUND` | The stream URL is wrong or has changed. Stations move their streams occasionally. |
+| `Stream stalled: no data for 15s` | The station or your internet connection dropped. The switch turns off; turn it on again. |
+| Switch flips back off right after turning on, with "No Response" | Starting failed; the log line just before it says why. |
+| `the HomePod ended the session` | Another device started AirPlay or music on the HomePod. Expected. |
+| Plays, but no sound | Check `volume`, the HomePod's own volume, and that the station is actually an MP3 stream. |
+
+Run Homebridge in debug mode (`-D`, or the UI's "Homebridge Debug Mode" setting) for detailed AirPlay and stream logs.
+
+## Known limitations
+
+- **The switch shows what the plugin started, not guaranteed playback.** It turns off when the stream ends
+  for any reason the plugin can see: stop, error, another device taking over, or "Hey Siri, stop".
+- **MP3 only.** 48 kHz streams are resampled to 44.1 kHz with a simple linear resampler. Fine for
+  radio, but not audiophile quality.
+- **One HomePod per plugin instance.** No multi-room or stereo-pair grouping.
+- **About 2 s to start, about 2.5 s to switch** (stream buffering and AirPlay setup). There is no
+  now-playing info or artwork on the HomePod.
+- If a station's server closes the stream, the plugin does not reconnect automatically.
+- Built on `@apple-protocols/airplay` **1.0.0-beta.2**, a beta. Versions are pinned exactly.
+
+## Third-party software
+
+| Package | License | Notes |
+|---|---|---|
+| [`@apple-protocols/airplay`, `@apple-protocols/core`](https://github.com/basmilius/apple-protocols) | MIT | AirPlay 2 sender |
+| [`mpg123-decoder`](https://github.com/eshaz/wasm-audio-decoders) | MIT | MP3 decoding. It embeds [mpg123](https://www.mpg123.de) (LGPL-2.1) compiled to WebAssembly. It is installed as a separate npm dependency, not bundled in this package. |
+| `@wasm-audio-decoders/common`, `simple-yenc` | MIT | Dependencies of `mpg123-decoder` |
+| `@eshaz/web-worker` | Apache-2.0 | Dependency of `mpg123-decoder` |
+
+---
 
 ## Development
 
+| Path | Purpose |
+|---|---|
+| `src/config.ts` | Config validation. Bad stations are skipped with an error; only unusable configs are fatal. |
+| `src/adapter.ts` | `AirPlayAdapter` interface: the only thing the HomeKit side knows about AirPlay |
+| `src/airplay/airplay2-adapter.ts` | Real adapter: MP3 stream → PCM → HomePod, plus HomePod pause/stop commands |
+| `src/airplay/mp3-radio-source.ts` | HTTP MP3 → `mpg123-decoder` (WASM) → 44.1 kHz s16be with buffering |
+| `src/mock-adapter.ts` | Fake adapter. URLs containing `fail` fail to start. |
+| `src/radio-manager.ts` | One active station per HomePod: serialized, make-before-break switching |
+| `src/station-accessory.ts` | One HomeKit Switch per station |
+| `src/platform.ts` | Dynamic platform: stable UUIDs, restore, add and remove |
+| `scripts/airplay-smoke.ts` | End-to-end check against a real HomePod, silent by default |
+| `poc/` | Original standalone AirPlay 2 / MP3 proof of concept, with failure-case tools |
+| `dev/config.json` | Config for a local dev bridge |
+
 ```sh
 npm install
-npm test          # config + RadioManager tests
-npm run dev       # build, then run a dev Homebridge from ./dev (port 51899): 3 stations, AirPlay adapter at volume 25
+npm test                                                       # unit tests
+npm run dev                                                    # build + dev Homebridge from ./dev (port 51899)
 node --import tsx scripts/airplay-smoke.ts Living-Room            # silent real-hardware check
 node --import tsx scripts/airplay-smoke.ts Living-Room --gain 0.2 # audible, quiet
+npm pack                                                       # build + homebridge-simple-radio-<version>.tgz
 ```
 
-The dev bridge can be paired from the Home app with the PIN in `dev/config.json`, so the switches can be tried for real. Unpair it when you're done.
+How it behaves internally:
+- Switching is make-before-break. The new stream is opened and buffered before the HomePod is
+  touched, and the old station is stopped only after the new one is playing. A broken station
+  never interrupts the current one.
+- Requests are serialized per HomePod. If several starts are queued, only the last one runs. Turning off a station that isn't
+  playing does nothing.
+- "Hey Siri, stop" doesn't stop AirPlay audio on the HomePod. It sends the sender a media command
+  (`sendMediaRemoteCommand`, value `paus`), which the plugin treats as stop. Commands are
+  taken from the library's log sink, because it keeps an audio session's event channel private.
+  Pauses in the first 3 s of a stream are ignored, because the HomePod sends one by itself on takeover.
+- The accessory identity is the station's `id`, or its name if there is no `id`. The config name is only pushed to Home for new
+  accessories or when it changes.
 
-Test streams (all MP3, verified 2026-12-22). The dev bridge uses the last three; Deutschlandfunk and Radio Paradise are used by `poc/` and the smoke test:
+Test streams (all MP3, verified 2026-12-22). The dev bridge uses the last three; Deutschlandfunk
+and Radio Paradise are used by `poc/` and the smoke test:
 
 | Station | Stream | Format |
 |---|---|---|

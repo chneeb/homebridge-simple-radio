@@ -4,3 +4,4 @@ dist/
 dev/persist/
 dev/accessories/
 dev/backups/
+*.tgz
