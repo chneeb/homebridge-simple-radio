@@ -1,0 +1,162 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { StationConfig } from '../src/config.js';
+import { MockAirPlayAdapter, type MockPlayback } from '../src/mock-adapter.js';
+import { RadioManager } from '../src/radio-manager.js';
+
+const A: StationConfig = { id: 'a', name: 'Station A', url: 'https://example.org/a.mp3' };
+const B: StationConfig = { id: 'b', name: 'Station B', url: 'https://example.org/b.mp3' };
+const C: StationConfig = { id: 'c', name: 'Station C', url: 'https://example.org/c.mp3' };
+const BROKEN: StationConfig = { id: 'x', name: 'Broken', url: 'https://example.org/fail.mp3' };
+
+const quiet = { info() {}, warn() {}, error() {}, debug() {} };
+
+function setup(startDelayMs = 5) {
+  const adapter = new MockAirPlayAdapter({ startDelayMs });
+  const manager = new RadioManager(adapter, { name: 'Living-Room' }, quiet);
+  const changes: Array<string | undefined> = [];
+  manager.on('change', id => changes.push(id));
+  const playing = () => [...adapter.active].map(p => p.url);
+  return { adapter, manager, changes, playing };
+}
+
+test('ON starts the station', async () => {
+  const { manager, playing, changes } = setup();
+  await manager.start(A);
+  assert.equal(manager.activeStationId, 'a');
+  assert.deepEqual(playing(), [A.url]);
+  assert.deepEqual(changes, ['a']);
+});
+
+test('OFF stops the active station', async () => {
+  const { manager, playing } = setup();
+  await manager.start(A);
+  await manager.stop('a');
+  assert.equal(manager.activeStationId, undefined);
+  assert.deepEqual(playing(), []);
+});
+
+test('starting B stops A; only one plays', async () => {
+  const { manager, playing, changes } = setup();
+  await manager.start(A);
+  await manager.start(B);
+  assert.equal(manager.activeStationId, 'b');
+  assert.deepEqual(playing(), [B.url]);
+  assert.deepEqual(changes, ['a', undefined, 'b']);
+});
+
+test('turning off stale A does not stop B', async () => {
+  const { manager, playing } = setup();
+  await manager.start(A);
+  await manager.start(B);
+  await manager.stop('a');
+  assert.equal(manager.activeStationId, 'b');
+  assert.deepEqual(playing(), [B.url]);
+});
+
+test('starting the active station again is a no-op', async () => {
+  const { manager, changes } = setup();
+  await manager.start(A);
+  await manager.start(A);
+  assert.deepEqual(changes, ['a']);
+});
+
+test('rapid requests are serialized; superseded starts are skipped', async () => {
+  const { adapter, manager, playing } = setup(20);
+  let maxConcurrent = 0;
+  const origPlay = adapter.play.bind(adapter);
+  let inFlight = 0;
+  adapter.play = async (...args) => {
+    inFlight++;
+    maxConcurrent = Math.max(maxConcurrent, inFlight);
+    try { return await origPlay(...args); } finally { inFlight--; }
+  };
+
+  const started: string[] = [];
+  const origStart = adapter.play;
+  adapter.play = async (t, url, o) => { started.push(url); return origStart(t, url, o); };
+
+  await Promise.all([manager.start(A), manager.start(B), manager.start(C)]);
+  assert.equal(maxConcurrent, 1);
+  assert.equal(manager.activeStationId, 'c');
+  assert.deepEqual(playing(), [C.url]);
+  // All three arrived before the queue ran: A and B were superseded and never started.
+  assert.deepEqual(started, [C.url]);
+});
+
+test('a request arriving while a start is in flight waits for it, then replaces it', async () => {
+  const { manager, playing } = setup(20);
+  const first = manager.start(A);
+  await new Promise(r => setTimeout(r, 5)); // A is now inside adapter.play()
+  await Promise.all([first, manager.start(B)]);
+  assert.equal(manager.activeStationId, 'b');
+  assert.deepEqual(playing(), [B.url]);
+});
+
+test('ON then OFF in quick succession ends OFF', async () => {
+  const { manager, playing } = setup(20);
+  await Promise.all([manager.start(A), manager.stop('a')]);
+  assert.equal(manager.activeStationId, undefined);
+  assert.deepEqual(playing(), []);
+});
+
+test('a failed start rejects and leaves nothing active', async () => {
+  const { manager, playing, changes } = setup();
+  await assert.rejects(manager.start(BROKEN), /simulated failure/);
+  assert.equal(manager.activeStationId, undefined);
+  assert.deepEqual(playing(), []);
+  assert.deepEqual(changes, []);
+});
+
+test('a failed switch from A to broken leaves A stopped, not half-on', async () => {
+  const { manager, playing } = setup();
+  await manager.start(A);
+  await assert.rejects(manager.start(BROKEN));
+  assert.equal(manager.activeStationId, undefined);
+  assert.deepEqual(playing(), []);
+});
+
+test('the manager keeps working after a failure', async () => {
+  const { manager } = setup();
+  await assert.rejects(manager.start(BROKEN));
+  await manager.start(A);
+  assert.equal(manager.activeStationId, 'a');
+});
+
+test('a stream that dies on its own turns the station off', async () => {
+  const { adapter, manager, changes } = setup();
+  await manager.start(A);
+  const [playback] = [...adapter.active] as [MockPlayback];
+  playback.fail();
+  await new Promise(r => setImmediate(r));
+  assert.equal(manager.activeStationId, undefined);
+  assert.deepEqual(changes, ['a', undefined]);
+});
+
+test('an old playback ending late does not affect the new station', async () => {
+  const { adapter, manager } = setup();
+  await manager.start(A);
+  const [oldPlayback] = [...adapter.active] as [MockPlayback];
+  await manager.start(B);
+  oldPlayback.fail(); // already stopped: ignored
+  await new Promise(r => setImmediate(r));
+  assert.equal(manager.activeStationId, 'b');
+});
+
+test('shutdown stops playback and refuses new requests', async () => {
+  const { manager, playing } = setup();
+  await manager.start(A);
+  await manager.shutdown();
+  assert.deepEqual(playing(), []);
+  await assert.rejects(manager.start(B), /shutting down/);
+});
+
+test('shutdown during a start does not leave it playing', async () => {
+  const { manager, playing } = setup(30);
+  const starting = manager.start(A);
+  await new Promise(r => setTimeout(r, 5));
+  await manager.shutdown();
+  await starting.catch(() => {});
+  assert.deepEqual(playing(), []);
+  assert.equal(manager.activeStationId, undefined);
+});

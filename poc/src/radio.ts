@@ -26,6 +26,9 @@ const CONNECT_TIMEOUT_MS = 10_000;
 const STATIONS: Record<string, string> = {
   dlf: 'https://st01.sslstream.dlf.de/dlf/01/128/mp3/stream.mp3',
   paradise: 'https://stream.radioparadise.com/mp3-128',
+  gong: 'https://radiogong-live.cast.addradio.de/radiogong/live/mp3/high',
+  antenne: 'https://stream.antenne.de/antenne',
+  bayern3: 'https://dispatcher.rndfnk.com/br/br3/live/mp3/mid',
 };
 
 const { values: args } = parseArgs({

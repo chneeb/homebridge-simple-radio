@@ -1,0 +1,70 @@
+{
+  "pluginAlias": "SimpleRadio",
+  "pluginType": "platform",
+  "singular": true,
+  "headerDisplay": "Internet radio stations as switches, played on a HomePod mini via AirPlay 2. Only MP3 streams are supported.",
+  "schema": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "title": "Name",
+        "type": "string",
+        "default": "Simple Radio",
+        "required": true
+      },
+      "adapter": {
+        "title": "AirPlay adapter",
+        "type": "string",
+        "default": "mock",
+        "oneOf": [
+          { "title": "Mock (no audio, for testing)", "enum": ["mock"] }
+        ]
+      },
+      "target": {
+        "title": "HomePod",
+        "type": "object",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string",
+            "placeholder": "Living-Room",
+            "description": "The AirPlay (mDNS) name of the HomePod."
+          },
+          "address": {
+            "title": "IP address",
+            "type": "string",
+            "format": "ipv4",
+            "description": "Optional. Skips discovery; use it if the name is ambiguous."
+          }
+        }
+      },
+      "stations": {
+        "title": "Stations",
+        "type": "array",
+        "minItems": 1,
+        "items": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "title": "Name",
+              "type": "string",
+              "required": true,
+              "description": "Shown in Home and used by Siri: \"Hey Siri, turn on <name>\"."
+            },
+            "url": {
+              "title": "MP3 stream URL",
+              "type": "string",
+              "format": "uri",
+              "required": true
+            },
+            "id": {
+              "title": "ID",
+              "type": "string",
+              "description": "Optional. Keeps the accessory (room, scenes, automations) when you rename the station."
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,3 +1,6 @@
 node_modules/
 dist/
 *.log
+dev/persist/
+dev/accessories/
+dev/backups/

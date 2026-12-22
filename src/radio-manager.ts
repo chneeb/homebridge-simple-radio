@@ -1,0 +1,118 @@
+import { EventEmitter } from 'node:events';
+import type { AirPlayAdapter, Playback, TargetSelector } from './adapter.js';
+import type { StationConfig } from './config.js';
+
+type Events = {
+  /** The active station changed: its id, or undefined when nothing plays. */
+  change: [activeStationId: string | undefined];
+};
+
+export type ManagerLog = {
+  info(msg: string): void;
+  warn(msg: string): void;
+  error(msg: string): void;
+  debug(msg: string): void;
+};
+
+/**
+ * Playback state for one receiver. All operations run one at a time in request order, so
+ * concurrent Siri/Home requests cannot interleave. Invariants:
+ * - at most one station is active;
+ * - `activeStationId` is only set after the adapter reported a successful start;
+ * - stopping a station that is not active does nothing (a stale switch never stops another one);
+ * - a start that is superseded by a later start before it runs is skipped.
+ *
+ * "Active" means this plugin started it and has not seen it end. If someone takes the HomePod
+ * over from another device, the adapter's `ended` settles and the station turns off.
+ */
+export class RadioManager extends EventEmitter<Events> {
+  readonly #adapter: AirPlayAdapter;
+  readonly #target: TargetSelector;
+  readonly #log: ManagerLog;
+  readonly #shutdown = new AbortController();
+  #queue: Promise<unknown> = Promise.resolve();
+  #active?: { station: StationConfig; playback: Playback };
+  #startSeq = 0;
+
+  constructor(adapter: AirPlayAdapter, target: TargetSelector, log: ManagerLog) {
+    super();
+    this.#adapter = adapter;
+    this.#target = target;
+    this.#log = log;
+  }
+
+  get activeStationId(): string | undefined {
+    return this.#active?.station.id;
+  }
+
+  /** Plays `station`, replacing whatever plays. Rejects when it could not be started. */
+  start(station: StationConfig): Promise<void> {
+    const seq = ++this.#startSeq;
+    return this.#enqueue(async () => {
+      if (seq !== this.#startSeq) {
+        this.#log.debug(`Skipping start of ${station.name}: superseded by a newer request`);
+        return;
+      }
+      if (this.#active?.station.id === station.id) return;
+
+      await this.#stopActive();
+      this.#log.info(`Starting ${station.name}`);
+      const playback = await this.#adapter.play(this.#target, station.url, { signal: this.#shutdown.signal });
+      if (this.#shutdown.signal.aborted) {
+        await playback.stop();
+        return;
+      }
+      this.#active = { station, playback };
+      this.#watch(station, playback);
+      this.emit('change', station.id);
+    });
+  }
+
+  /** Stops `stationId` if it is the active station; otherwise does nothing. */
+  stop(stationId: string): Promise<void> {
+    return this.#enqueue(async () => {
+      if (this.#active?.station.id !== stationId) return;
+      await this.#stopActive();
+    });
+  }
+
+  /** Stops playback and refuses further requests. */
+  shutdown(): Promise<void> {
+    this.#shutdown.abort(new Error('Shutting down'));
+    return this.#enqueue(() => this.#stopActive(), true);
+  }
+
+  #enqueue(task: () => Promise<void>, evenIfShutdown = false): Promise<void> {
+    const run = async () => {
+      if (this.#shutdown.signal.aborted && !evenIfShutdown) throw new Error('Radio is shutting down');
+      await task();
+    };
+    const result = this.#queue.then(run, run);
+    this.#queue = result.catch(() => {});
+    return result;
+  }
+
+  async #stopActive(): Promise<void> {
+    const active = this.#active;
+    if (!active) return;
+    this.#active = undefined;
+    this.#log.info(`Stopping ${active.station.name}`);
+    try {
+      await active.playback.stop();
+    } catch (err) {
+      this.#log.warn(`Stopping ${active.station.name} failed: ${(err as Error).message}`);
+    }
+    this.emit('change', undefined);
+  }
+
+  #watch(station: StationConfig, playback: Playback): void {
+    const onEnd = (err?: Error) => {
+      if (this.#active?.playback !== playback) return; // stopped or replaced by us
+      this.#active = undefined;
+      if (err) this.#log.error(`${station.name} stopped: ${err.message}`);
+      else this.#log.info(`${station.name} ended`);
+      this.emit('change', undefined);
+    };
+    playback.ended.then(() => onEnd(), err => onEnd(err as Error));
+  }
+}

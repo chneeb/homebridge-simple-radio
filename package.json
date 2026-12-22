@@ -1,0 +1,35 @@
+{
+  "name": "homebridge-simple-radio",
+  "displayName": "Simple Radio",
+  "version": "0.1.0",
+  "description": "Internet radio stations as HomeKit switches, played on a HomePod mini via AirPlay 2.",
+  "type": "module",
+  "main": "dist/index.js",
+  "files": [
+    "dist",
+    "config.schema.json"
+  ],
+  "license": "MIT",
+  "keywords": [
+    "homebridge-plugin",
+    "airplay",
+    "homepod",
+    "radio"
+  ],
+  "engines": {
+    "homebridge": "^2.0.0",
+    "node": "^22.20.0 || ^24"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test test/*.test.ts",
+    "dev": "npm run build && homebridge -D -I -U ./dev -P ."
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "homebridge": "2.6.0",
+    "tsx": "4.23.16",
+    "typescript": "7.1.2"
+  }
+}
