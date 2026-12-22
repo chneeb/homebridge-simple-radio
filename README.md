@@ -205,3 +205,6 @@ and Radio Paradise are used by `poc/` and the smoke test:
 | Discovery (first start, or after an address change) | about 4 s extra |
 
 While switching, the library logs a few "Stream behind schedule" warnings for the outgoing stream. The new session's handshake briefly blocks the event loop. They are harmless, because the HomePod buffers about 2 s, and steady playback produces none.
+
+Long-run test (2026-12-22, audible, dev bridge): Bayern 3 played for 15+ minutes with no drop, underrun or stall, with the
+parent-session keepalive in place. Before that fix, the HomePod closed the stream after 97 s and 156 s.
