@@ -35,13 +35,13 @@ const STOP_COMMANDS = new Set(['paus', 'pause', 'stop', 'playpause']);
 const STOP_MODERN_COMMANDS = new Set([1, 2, 3]);
 /**
  * MediaRemote NextTrack (4) / PreviousTrack (5), or a DACP-style value ("nextitem", "previtem" and
- * abbreviations like the "paus" seen for pause). Skip-by-seconds commands are not skips.
+ * abbreviations: a HomePod mini sends "nitm"/4 for "Hey Siri, next", like "paus" for pause). Skip-by-seconds commands are not skips.
  */
 function skipCommand(value: string, modern: number): ReceiverCommand | undefined {
   if (modern === 4) return 'next';
   if (modern === 5) return 'previous';
-  if (/^(next|nxt)/i.test(value)) return 'next';
-  if (/^(prev|prv)/i.test(value)) return 'previous';
+  if (/^(next|nxt|nitm)/i.test(value)) return 'next';
+  if (/^(prev|prv|pitm)/i.test(value)) return 'previous';
   return undefined;
 }
 
