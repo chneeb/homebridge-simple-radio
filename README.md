@@ -32,42 +32,39 @@ native binaries.
 
 ## Installation
 
-### From the package file
+The plugin is on npm as [`homebridge-simple-radio`](https://www.npmjs.com/package/homebridge-simple-radio).
 
-Until the plugin is published on npm, install the package file (`homebridge-simple-radio-0.1.0.tgz`).
+**Homebridge UI** (also in Docker): **Plugins** → search for `homebridge-simple-radio` → **Install**, then
+restart Homebridge. Search for the full package name: shorter searches may not list the plugin yet.
 
-**Homebridge UI / hb-service** (Raspberry Pi image, most setups). Copy the file to the Homebridge host, then:
-
-```sh
-sudo hb-service add /path/to/homebridge-simple-radio-0.1.0.tgz
-```
-
-Restart Homebridge afterwards (UI: ⋮ → Restart).
-
-**Plain npm install** (Homebridge installed globally):
+**Terminal** (the UI's terminal, `>_` in the top menu, works in Docker too):
 
 ```sh
-sudo npm install -g /path/to/homebridge-simple-radio-0.1.0.tgz
+hb-service add homebridge-simple-radio
 ```
 
-**Docker** (`homebridge/homebridge` image): put the file in the mounted config folder and run
-`npm install /homebridge/homebridge-simple-radio-0.1.0.tgz` in the container's `/homebridge`
-folder, or use the UI's terminal. Then restart the container.
+If there is no `hb-service` (some Docker setups), run `cd /homebridge && npm install homebridge-simple-radio`
+instead. Restart Homebridge afterwards (UI: ⋮ → Restart).
+
+Then set the HomePod and the stations (see [Configuration](#configuration)). The switches appear on your
+existing Homebridge bridge in the Home app: there is nothing new to pair.
 
 ### From source
 
 ```sh
-git clone <this repository> && cd homebridge-simple-radio
+git clone https://github.com/chneeb/homebridge-simple-radio.git && cd homebridge-simple-radio
 npm install
-npm pack            # builds and writes homebridge-simple-radio-0.1.0.tgz
+npm pack            # builds, tests and writes homebridge-simple-radio-<version>.tgz
 ```
 
-Then install the `.tgz` as above.
+Install the file with `hb-service add /path/to/homebridge-simple-radio-<version>.tgz`, or in Docker
+copy it into the mounted config folder and run `npm install ./homebridge-simple-radio-<version>.tgz`
+in `/homebridge`.
 
 ## Configuration
 
-In the Homebridge UI, open **Plugins → Simple Radio → Settings** and fill in the form. In
-`config.json`, add a platform:
+In the Homebridge UI, open **Plugins → Simple Radio → Settings** and fill in the form. Or open the
+JSON config editor and add this block to the `"platforms"` array:
 
 ```json
 {
@@ -98,6 +95,16 @@ In the Homebridge UI, open **Plugins → Simple Radio → Settings** and fill in
 **Finding stream URLs:** the station's website often lists them under "Webradio" or
 "Stream-URL". [radio-browser.info](https://www.radio-browser.info) lists many stations with their
 direct URLs; pick an MP3 one. A URL is right if it starts playing in a browser tab or VLC.
+
+After saving, restart Homebridge. The log should show:
+
+```
+[Simple Radio] Ready: 3 station(s) for Living-Room. Nothing plays until a switch is turned on.
+[Simple Radio] Found Living-Room at 192.168.1.50 (AudioAccessory5,1)
+```
+
+A warning instead of the "Found" line means the HomePod wasn't found: check the name, or in Docker the
+host network mode.
 
 ## Using it
 

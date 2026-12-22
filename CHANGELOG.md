@@ -1,6 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Docs: install from npm (Homebridge UI, terminal, Docker), checking the startup log.
+
 ## 0.1.1 (2026-12-22)
+
+- First release on npm.
 
 - "Hey Siri, next/previous" (or tapping the HomePod) cycles through the stations in config order.
 - Fix: the HomePod no longer drops the stream after 1.5–2.5 minutes. The parent AirPlay session now sends a keepalive.
