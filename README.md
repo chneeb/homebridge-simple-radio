@@ -196,8 +196,8 @@ How it behaves internally:
 - The accessory identity is the station's `id`, or its name if there is no `id`. The config name is only pushed to Home for new
   accessories or when it changes.
 
-Test streams (all MP3, verified 2026-12-22). The dev bridge uses the last three; Deutschlandfunk
-and Radio Paradise are used by `poc/` and the smoke test:
+Test streams (all MP3, verified 2026-12-22). The example dev config uses Radio Gong 96.3, egoFM and Bayern 3;
+the others are used by `poc/` and the smoke test. Notes for working on the code with Claude Code are in `CLAUDE.md`.
 
 | Station | Stream | Format |
 |---|---|---|
