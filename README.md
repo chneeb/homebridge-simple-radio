@@ -58,14 +58,14 @@ If the HomePod's "Allow Speaker & TV Access" setting is restricted, set it to "A
 ```sh
 npm install
 npm test          # config + RadioManager tests
-npm run dev       # build, then run a dev Homebridge from ./dev (port 51899) with 5 test stations (mock adapter; set "adapter": "airplay" for sound)
+npm run dev       # build, then run a dev Homebridge from ./dev (port 51899): 3 stations, AirPlay adapter at volume 25
 node --import tsx scripts/airplay-smoke.ts Living-Room            # silent real-hardware check
 node --import tsx scripts/airplay-smoke.ts Living-Room --gain 0.2 # audible, quiet
 ```
 
 The dev bridge can be paired from the Home app with the PIN in `dev/config.json`, so the switches can be tried for real. Unpair it when you're done.
 
-Test stations (all MP3, verified 2026-12-22):
+Test streams (all MP3, verified 2026-12-22). The dev bridge uses the last three; Deutschlandfunk and Radio Paradise are used by `poc/` and the smoke test:
 
 | Station | Stream | Format |
 |---|---|---|
