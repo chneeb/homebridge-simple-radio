@@ -42,7 +42,19 @@ test('starting B stops A; only one plays', async () => {
   await manager.start(B);
   assert.equal(manager.activeStationId, 'b');
   assert.deepEqual(playing(), [B.url]);
-  assert.deepEqual(changes, ['a', undefined, 'b']);
+  assert.deepEqual(changes, ['a', 'b']);
+});
+
+test('switching is make-before-break: A plays until B has started', async () => {
+  const { adapter, manager, playing } = setup(20);
+  await manager.start(A);
+  const switching = manager.start(B);
+  await new Promise(r => setTimeout(r, 5)); // B is inside adapter.play()
+  assert.deepEqual(playing(), [A.url]);
+  assert.equal(manager.activeStationId, 'a');
+  await switching;
+  assert.deepEqual(playing(), [B.url]);
+  assert.equal(adapter.active.size, 1);
 });
 
 test('turning off stale A does not stop B', async () => {
@@ -108,12 +120,27 @@ test('a failed start rejects and leaves nothing active', async () => {
   assert.deepEqual(changes, []);
 });
 
-test('a failed switch from A to broken leaves A stopped, not half-on', async () => {
-  const { manager, playing } = setup();
+test('a failed switch from A to a broken station keeps A playing', async () => {
+  const { manager, playing, changes } = setup();
   await manager.start(A);
   await assert.rejects(manager.start(BROKEN));
-  assert.equal(manager.activeStationId, undefined);
-  assert.deepEqual(playing(), []);
+  assert.equal(manager.activeStationId, 'a');
+  assert.deepEqual(playing(), [A.url]);
+  assert.deepEqual(changes, ['a']);
+});
+
+test('A ending during its replacement (receiver takeover) is not an error and B still starts', async () => {
+  const errors: string[] = [];
+  const adapter = new MockAirPlayAdapter({ startDelayMs: 20 });
+  const manager = new RadioManager(adapter, { name: 'x' }, { ...quiet, error: m => errors.push(m) });
+  await manager.start(A);
+  const [a] = [...adapter.active] as [MockPlayback];
+  const switching = manager.start(B);
+  await new Promise(r => setTimeout(r, 5));
+  a.fail(new Error('session closed by receiver'));
+  await switching;
+  assert.equal(manager.activeStationId, 'b');
+  assert.deepEqual(errors, []);
 });
 
 test('the manager keeps working after a failure', async () => {

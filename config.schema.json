@@ -15,10 +15,19 @@
       "adapter": {
         "title": "AirPlay adapter",
         "type": "string",
-        "default": "mock",
+        "default": "airplay",
         "oneOf": [
+          { "title": "AirPlay 2", "enum": ["airplay"] },
           { "title": "Mock (no audio, for testing)", "enum": ["mock"] }
         ]
+      },
+      "volume": {
+        "title": "Volume",
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 100,
+        "default": 35,
+        "description": "HomePod volume when a station starts (0 mutes)."
       },
       "target": {
         "title": "HomePod",

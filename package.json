@@ -31,5 +31,10 @@
     "homebridge": "2.6.0",
     "tsx": "4.23.16",
     "typescript": "7.1.2"
+  },
+  "dependencies": {
+    "@apple-protocols/airplay": "1.0.0-beta.2",
+    "@apple-protocols/core": "1.0.0-beta.2",
+    "mpg123-decoder": "1.0.3"
   }
 }

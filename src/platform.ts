@@ -1,6 +1,7 @@
 import type { API, DynamicPlatformPlugin, Logging, PlatformAccessory, PlatformConfig } from 'homebridge';
 import type { AirPlayAdapter } from './adapter.js';
 import { parseConfig, type RadioConfig } from './config.js';
+import { AirPlay2Adapter } from './airplay/airplay2-adapter.js';
 import { MockAirPlayAdapter } from './mock-adapter.js';
 import { RadioManager } from './radio-manager.js';
 import { PLATFORM_NAME, PLUGIN_NAME } from './settings.js';
@@ -39,15 +40,21 @@ export class SimpleRadioPlatform implements DynamicPlatformPlugin {
   }
 
   #launch(config: RadioConfig): void {
-    this.#adapter = new MockAirPlayAdapter({ log: m => this.#log.info(m) });
-    this.#log.warn('Using the mock AirPlay adapter: switches work, but no audio is played.');
+    const log = {
+      info: (m: string) => this.#log.info(m),
+      warn: (m: string) => this.#log.warn(m),
+      error: (m: string) => this.#log.error(m),
+      debug: (m: string) => this.#log.debug(m),
+    };
+    if (config.adapter === 'mock') {
+      this.#adapter = new MockAirPlayAdapter({ log: log.info });
+      this.#log.warn('Using the mock AirPlay adapter: switches work, but no audio is played.');
+    } else {
+      this.#adapter = new AirPlay2Adapter({ log, volume: config.volume });
+      void this.#checkTarget(config);
+    }
 
-    this.#manager = new RadioManager(this.#adapter, config.target, {
-      info: m => this.#log.info(m),
-      warn: m => this.#log.warn(m),
-      error: m => this.#log.error(m),
-      debug: m => this.#log.debug(m),
-    });
+    this.#manager = new RadioManager(this.#adapter, config.target, log);
 
     const wanted = new Set<string>();
     const added: PlatformAccessory<StationContext>[] = [];
@@ -81,5 +88,23 @@ export class SimpleRadioPlatform implements DynamicPlatformPlugin {
 
     const target = config.target.name ?? config.target.address;
     this.#log.info(`Ready: ${config.stations.length} station(s) for ${target}. Nothing plays until a switch is turned on.`);
+  }
+
+  /** Discovers receivers once at startup: warms the address cache and catches a wrong target name early. */
+  async #checkTarget(config: RadioConfig): Promise<void> {
+    if (config.target.address) return;
+    try {
+      const targets = await this.#adapter!.discoverTargets();
+      const wanted = config.target.name!.toLowerCase();
+      const hit = targets.find(t => t.name.toLowerCase() === wanted);
+      if (hit) {
+        this.#log.info(`Found ${hit.name} at ${hit.address}${hit.model ? ` (${hit.model})` : ''}`);
+      } else {
+        const list = targets.map(t => `"${t.name}"`).join(', ') || 'none';
+        this.#log.warn(`AirPlay receiver "${config.target.name}" not found yet. Visible: ${list}. Check "target.name".`);
+      }
+    } catch (err) {
+      this.#log.warn(`AirPlay discovery failed: ${(err as Error).message}`);
+    }
   }
 }

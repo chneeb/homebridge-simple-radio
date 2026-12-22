@@ -9,7 +9,9 @@ export type StationConfig = {
 
 export type RadioConfig = {
   readonly name: string;
-  readonly adapter: 'mock';
+  readonly adapter: 'airplay' | 'mock';
+  /** 0–100. */
+  readonly volume: number;
   readonly target: TargetSelector;
   readonly stations: readonly StationConfig[];
 };
@@ -30,9 +32,15 @@ export function parseConfig(raw: Record<string, unknown>): ConfigResult {
 
   const name = typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : 'Simple Radio';
 
-  const adapter = raw.adapter ?? 'mock';
-  if (adapter !== 'mock') {
-    return { errors: [`"adapter" must be "mock" (the AirPlay adapter is not implemented yet), got ${JSON.stringify(adapter)}`] };
+  const adapter = raw.adapter ?? 'airplay';
+  if (adapter !== 'airplay' && adapter !== 'mock') {
+    return { errors: [`"adapter" must be "airplay" or "mock", got ${JSON.stringify(adapter)}`] };
+  }
+
+  let volume = 35;
+  if (raw.volume !== undefined) {
+    if (typeof raw.volume === 'number' && raw.volume >= 0 && raw.volume <= 100) volume = Math.round(raw.volume);
+    else errors.push(`"volume" must be a number from 0 to 100; using ${volume}`);
   }
 
   const target = parseTarget(raw.target, errors);
@@ -81,7 +89,7 @@ export function parseConfig(raw: Record<string, unknown>): ConfigResult {
   if (stations.length === 0) {
     return { errors: [...errors, 'No valid stations configured'] };
   }
-  return { config: { name, adapter, target, stations }, errors };
+  return { config: { name, adapter, volume, target, stations }, errors };
 }
 
 function parseTarget(raw: unknown, errors: string[]): TargetSelector | undefined {

@@ -15,7 +15,8 @@ test('valid config', () => {
   const { config, errors } = parseConfig(base);
   assert.deepEqual(errors, []);
   assert.equal(config?.name, 'Simple Radio');
-  assert.equal(config?.adapter, 'mock');
+  assert.equal(config?.adapter, 'airplay');
+  assert.equal(config?.volume, 35);
   assert.deepEqual(config?.target, { name: 'Living-Room' });
   assert.deepEqual(config?.stations.map(s => s.id), ['Deutschlandfunk', 'Bayern 3']);
 });
@@ -73,8 +74,17 @@ test('an explicit id resolves a duplicate name and becomes the identity', () => 
   assert.deepEqual(config?.stations.map(s => s.id), ['Deutschlandfunk', 'Bayern 3', 'br3-backup']);
 });
 
-test('only the mock adapter is accepted for now', () => {
-  const { config, errors } = parseConfig({ ...base, adapter: 'airplay' });
+test('adapter must be airplay or mock', () => {
+  assert.equal(parseConfig({ ...base, adapter: 'mock' }).config?.adapter, 'mock');
+  const { config, errors } = parseConfig({ ...base, adapter: 'sonos' });
   assert.equal(config, undefined);
-  assert.match(errors[0]!, /not implemented/);
+  assert.match(errors[0]!, /"airplay" or "mock"/);
+});
+
+test('volume is validated with a fallback', () => {
+  assert.equal(parseConfig({ ...base, volume: 60 }).config?.volume, 60);
+  assert.equal(parseConfig({ ...base, volume: 0 }).config?.volume, 0);
+  const { config, errors } = parseConfig({ ...base, volume: 150 });
+  assert.equal(config?.volume, 35);
+  assert.match(errors[0]!, /"volume"/);
 });

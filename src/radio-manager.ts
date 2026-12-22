@@ -20,7 +20,9 @@ export type ManagerLog = {
  * - at most one station is active;
  * - `activeStationId` is only set after the adapter reported a successful start;
  * - stopping a station that is not active does nothing (a stale switch never stops another one);
- * - a start that is superseded by a later start before it runs is skipped.
+ * - a start that is superseded by a later start before it runs is skipped;
+ * - switching is make-before-break: the new station is started first and the old one stopped
+ *   after, so a station that fails to start leaves the current one playing.
  *
  * "Active" means this plugin started it and has not seen it end. If someone takes the HomePod
  * over from another device, the adapter's `ended` settles and the station turns off.
@@ -33,6 +35,8 @@ export class RadioManager extends EventEmitter<Events> {
   #queue: Promise<unknown> = Promise.resolve();
   #active?: { station: StationConfig; playback: Playback };
   #startSeq = 0;
+  /** The playback being replaced while a new start is in flight; its takeover end is expected. */
+  #replacing?: Playback;
 
   constructor(adapter: AirPlayAdapter, target: TargetSelector, log: ManagerLog) {
     super();
@@ -55,15 +59,26 @@ export class RadioManager extends EventEmitter<Events> {
       }
       if (this.#active?.station.id === station.id) return;
 
-      await this.#stopActive();
-      this.#log.info(`Starting ${station.name}`);
-      const playback = await this.#adapter.play(this.#target, station.url, { signal: this.#shutdown.signal });
+      const previous = this.#active;
+      this.#log.info(previous ? `Switching from ${previous.station.name} to ${station.name}` : `Starting ${station.name}`);
+      this.#replacing = previous?.playback;
+      let playback: Playback;
+      try {
+        playback = await this.#adapter.play(this.#target, station.url, { signal: this.#shutdown.signal });
+      } finally {
+        this.#replacing = undefined;
+      }
       if (this.#shutdown.signal.aborted) {
         await playback.stop();
         return;
       }
+      // The receiver may already have dropped the previous session on takeover; stop it anyway.
+      const old = this.#active;
       this.#active = { station, playback };
       this.#watch(station, playback);
+      if (old) {
+        await old.playback.stop().catch(err => this.#log.warn(`Stopping ${old.station.name} failed: ${(err as Error).message}`));
+      }
       this.emit('change', station.id);
     });
   }
@@ -109,7 +124,8 @@ export class RadioManager extends EventEmitter<Events> {
     const onEnd = (err?: Error) => {
       if (this.#active?.playback !== playback) return; // stopped or replaced by us
       this.#active = undefined;
-      if (err) this.#log.error(`${station.name} stopped: ${err.message}`);
+      if (this.#replacing === playback) this.#log.debug(`${station.name} ended while being replaced`);
+      else if (err) this.#log.error(`${station.name} stopped: ${err.message}`);
       else this.#log.info(`${station.name} ended`);
       this.emit('change', undefined);
     };
