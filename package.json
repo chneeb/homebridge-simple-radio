@@ -1,7 +1,7 @@
 {
   "name": "homebridge-simple-radio",
   "displayName": "Simple Radio",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Internet radio stations as HomeKit switches, played on a HomePod mini via AirPlay 2.",
   "type": "module",
   "main": "dist/index.js",
@@ -11,6 +11,14 @@
     "CHANGELOG.md"
   ],
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/chneeb/homebridge-simple-radio.git"
+  },
+  "homepage": "https://github.com/chneeb/homebridge-simple-radio#readme",
+  "bugs": {
+    "url": "https://github.com/chneeb/homebridge-simple-radio/issues"
+  },
   "keywords": [
     "homebridge-plugin",
     "airplay",

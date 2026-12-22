@@ -4,6 +4,9 @@ Internet radio stations as HomeKit switches, played on a HomePod mini via AirPla
 
 > "Hey Siri, turn on Bayern 3." · "Hey Siri, stop."
 
+**Status: early version.** Tested on one HomePod mini. It builds on the beta `@apple-protocols/airplay` library
+(pinned exactly), so expect rough edges.
+
 Each configured station shows up in the Home app as a switch. Turning one on streams that station
 to your HomePod; turning on another switches over; turning it off (or saying "Hey Siri, stop")
 stops it. Everything runs inside Homebridge in Node.js: no Python, no separate audio server, no
@@ -161,11 +164,12 @@ Run Homebridge in debug mode (`-D`, or the UI's "Homebridge Debug Mode" setting)
 | `src/platform.ts` | Dynamic platform: stable UUIDs, restore, add and remove |
 | `scripts/airplay-smoke.ts` | End-to-end check against a real HomePod, silent by default |
 | `poc/` | Original standalone AirPlay 2 / MP3 proof of concept, with failure-case tools |
-| `dev/config.json` | Config for a local dev bridge |
+| `dev/config.example.json` | Config for a local dev bridge: copy to `dev/config.json` (git-ignored) and set your own bridge `username` and `pin` |
 
 ```sh
 npm install
 npm test                                                       # unit tests
+cp dev/config.example.json dev/config.json                     # once; then adjust target, username and pin
 npm run dev                                                    # build + dev Homebridge from ./dev (port 51899)
 node --import tsx scripts/airplay-smoke.ts Living-Room            # silent real-hardware check
 node --import tsx scripts/airplay-smoke.ts Living-Room --gain 0.2 # audible, quiet
