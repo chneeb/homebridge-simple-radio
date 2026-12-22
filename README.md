@@ -103,6 +103,8 @@ direct URLs; pick an MP3 one. A URL is right if it starts playing in a browser t
 - **Siri:** "Hey Siri, turn on Bayern 3" / "turn off Bayern 3". On the HomePod, **"Hey Siri,
   stop"** also works (in German, "Hey Siri, aus"). Say "turn on", not "play": "play Bayern 3"
   makes Siri use its own radio service.
+- **Next/previous station:** "Hey Siri, next" / "previous" (or a double/triple tap on the HomePod)
+  moves through the stations in config order and wraps around at the ends.
 - **Renaming:** renaming a switch in the Home app sticks; the plugin won't overwrite it.
 - **Automations and scenes:** stations are ordinary switches, e.g. "Bayern 3 on at 7:00".
 - After a Homebridge restart, nothing plays until a switch is turned on.

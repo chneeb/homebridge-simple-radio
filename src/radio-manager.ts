@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import type { AirPlayAdapter, Playback, TargetSelector } from './adapter.js';
+import type { AirPlayAdapter, Playback, ReceiverCommand, TargetSelector } from './adapter.js';
 import type { StationConfig } from './config.js';
 
 type Events = {
@@ -21,6 +21,7 @@ export type ManagerLog = {
  * - `activeStationId` is only set after the adapter reported a successful start;
  * - stopping a station that is not active does nothing (a stale switch never stops another one);
  * - a start that is superseded by a later start before it runs is skipped;
+ * - "next"/"previous" from the receiver cycle through `stations` in config order, wrapping around;
  * - switching is make-before-break: the new station is started first and the old one stopped
  *   after, so a station that fails to start leaves the current one playing.
  *
@@ -31,6 +32,7 @@ export class RadioManager extends EventEmitter<Events> {
   readonly #adapter: AirPlayAdapter;
   readonly #target: TargetSelector;
   readonly #log: ManagerLog;
+  readonly #stations: readonly StationConfig[];
   readonly #shutdown = new AbortController();
   #queue: Promise<unknown> = Promise.resolve();
   #active?: { station: StationConfig; playback: Playback };
@@ -38,11 +40,12 @@ export class RadioManager extends EventEmitter<Events> {
   /** The playback being replaced while a new start is in flight; its takeover end is expected. */
   #replacing?: Playback;
 
-  constructor(adapter: AirPlayAdapter, target: TargetSelector, log: ManagerLog) {
+  constructor(adapter: AirPlayAdapter, target: TargetSelector, log: ManagerLog, stations: readonly StationConfig[] = []) {
     super();
     this.#adapter = adapter;
     this.#target = target;
     this.#log = log;
+    this.#stations = stations;
   }
 
   get activeStationId(): string | undefined {
@@ -64,7 +67,10 @@ export class RadioManager extends EventEmitter<Events> {
       this.#replacing = previous?.playback;
       let playback: Playback;
       try {
-        playback = await this.#adapter.play(this.#target, station.url, { signal: this.#shutdown.signal });
+        playback = await this.#adapter.play(this.#target, station.url, {
+          signal: this.#shutdown.signal,
+          onCommand: command => this.#onReceiverCommand(station, command),
+        });
       } finally {
         this.#replacing = undefined;
       }
@@ -95,6 +101,20 @@ export class RadioManager extends EventEmitter<Events> {
   shutdown(): Promise<void> {
     this.#shutdown.abort(new Error('Shutting down'));
     return this.#enqueue(() => this.#stopActive(), true);
+  }
+
+  /** "next"/"previous" from the receiver while `from` is playing: move to the neighbouring station. */
+  #onReceiverCommand(from: StationConfig, command: ReceiverCommand): void {
+    if (this.#active?.station.id !== from.id) return; // stale: that station no longer plays
+    const index = this.#stations.findIndex(s => s.id === from.id);
+    if (index === -1 || this.#stations.length < 2) {
+      this.#log.info(`"${command}" ignored: no other station to switch to`);
+      return;
+    }
+    const step = command === 'next' ? 1 : -1;
+    const to = this.#stations[(index + step + this.#stations.length) % this.#stations.length]!;
+    this.#log.info(`Receiver asked for ${command}: ${from.name} → ${to.name}`);
+    this.start(to).catch(err => this.#log.error(`Could not switch to ${to.name}: ${(err as Error).message}`));
   }
 
   #enqueue(task: () => Promise<void>, evenIfShutdown = false): Promise<void> {

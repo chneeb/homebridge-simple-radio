@@ -10,7 +10,7 @@ import {
 } from '@apple-protocols/airplay';
 import { reporter } from '@apple-protocols/core';
 import { Plist } from '@apple-protocols/core/encoding';
-import type { AirPlayAdapter, DiscoveredTarget, Playback, TargetSelector } from '../adapter.js';
+import type { AirPlayAdapter, DiscoveredTarget, Playback, PlayOptions, ReceiverCommand, TargetSelector } from '../adapter.js';
 import { Mp3RadioSource } from './mp3-radio-source.js';
 
 export type AdapterLog = {
@@ -33,6 +33,18 @@ export type AirPlay2AdapterOptions = {
 /** DACP-style values and MediaRemote command numbers that end a live stream (pause, play/pause, stop). */
 const STOP_COMMANDS = new Set(['paus', 'pause', 'stop', 'playpause']);
 const STOP_MODERN_COMMANDS = new Set([1, 2, 3]);
+/**
+ * MediaRemote NextTrack (4) / PreviousTrack (5), or a DACP-style value ("nextitem", "previtem" and
+ * abbreviations like the "paus" seen for pause). Skip-by-seconds commands are not skips.
+ */
+function skipCommand(value: string, modern: number): ReceiverCommand | undefined {
+  if (modern === 4) return 'next';
+  if (modern === 5) return 'previous';
+  if (/^(next|nxt)/i.test(value)) return 'next';
+  if (/^(prev|prv)/i.test(value)) return 'previous';
+  return undefined;
+}
+
 /** Same cadence as the library's keepalive on the audio session. */
 const PARENT_KEEPALIVE_MS = 2000;
 /** Pause commands this soon after a stream starts are not from the user. */
@@ -92,8 +104,8 @@ export class AirPlay2Adapter implements AirPlayAdapter {
     }));
   }
 
-  async play(selector: TargetSelector, url: string, options: { signal?: AbortSignal } = {}): Promise<Playback> {
-    const { signal } = options;
+  async play(selector: TargetSelector, url: string, options: PlayOptions = {}): Promise<Playback> {
+    const { signal, onCommand } = options;
     const source = new Mp3RadioSource({ url, gain: this.#gain, log: m => this.#log.debug(`[stream] ${m}`) });
     const timing = new TimingServer();
     let session: AirPlaySession | undefined;
@@ -114,7 +126,7 @@ export class AirPlay2Adapter implements AirPlayAdapter {
 
       // 3. Stream.
       const audio = await session.streamAudio(source, { volumeDb: this.#volumeDb });
-      const playback = new AirPlay2Playback(session, audio, source, timing, url, () => {
+      const playback = new AirPlay2Playback(session, audio, source, timing, url, onCommand, () => {
         this.#active.delete(playback);
         this.#byLogId.delete(logId);
       });
@@ -152,9 +164,13 @@ export class AirPlay2Adapter implements AirPlayAdapter {
     const value = String(d.value ?? '');
     const modern = Number(d.modernMediaRemoteCommand);
     const isStop = STOP_COMMANDS.has(value) || STOP_MODERN_COMMANDS.has(modern);
+    const skip = skipCommand(value, modern);
     const label = `${value || '?'}/${Number.isNaN(modern) ? '?' : modern}`;
     if (!playback) {
       this.#log.debug(`HomePod media command ${label} for a finished session; ignored`);
+    } else if (skip) {
+      this.#log.info(`HomePod asked for ${skip} (${label})`);
+      playback.command(skip);
     } else if (!isStop) {
       // e.g. "dvlc" (device volume changed) when the volume is adjusted: nothing to do.
       this.#log.debug(`HomePod media command ${label} ignored (only stop/pause is supported)`);
@@ -246,6 +262,7 @@ export class AirPlay2Adapter implements AirPlayAdapter {
 class AirPlay2Playback implements Playback {
   readonly ended: Promise<void>;
   readonly url: string;
+  readonly #onCommand?: (command: ReceiverCommand) => void;
   readonly #session: AirPlaySession;
   readonly #audio: AudioPlayback;
   readonly #source: Mp3RadioSource;
@@ -253,8 +270,17 @@ class AirPlay2Playback implements Playback {
   readonly #startedAt = Date.now();
   #stopping = false;
 
-  constructor(session: AirPlaySession, audio: AudioPlayback, source: Mp3RadioSource, timing: TimingServer, url: string, onDone: () => void) {
+  constructor(
+    session: AirPlaySession,
+    audio: AudioPlayback,
+    source: Mp3RadioSource,
+    timing: TimingServer,
+    url: string,
+    onCommand: ((command: ReceiverCommand) => void) | undefined,
+    onDone: () => void,
+  ) {
     this.url = url;
+    this.#onCommand = onCommand;
     this.#session = session;
     this.#audio = audio;
     this.#source = source;
@@ -283,6 +309,10 @@ class AirPlay2Playback implements Playback {
       },
     );
     this.ended.catch(() => {}); // RadioManager listens; avoid unhandled rejections before it does
+  }
+
+  command(command: ReceiverCommand): void {
+    if (!this.#stopping) this.#onCommand?.(command);
   }
 
   get ageMs(): number {

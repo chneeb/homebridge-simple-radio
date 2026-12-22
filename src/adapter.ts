@@ -29,6 +29,15 @@ export interface Playback {
   stop(): Promise<void>;
 }
 
+/** A request from the receiver to move on, e.g. "Hey Siri, next" or a double-tap on the HomePod. */
+export type ReceiverCommand = 'next' | 'previous';
+
+export type PlayOptions = {
+  readonly signal?: AbortSignal;
+  /** Called when the receiver asks this playback to skip forward or back. */
+  readonly onCommand?: (command: ReceiverCommand) => void;
+};
+
 export interface AirPlayAdapter {
   /** Receivers visible on the LAN, for logging and config help. */
   discoverTargets(): Promise<DiscoveredTarget[]>;
@@ -37,7 +46,7 @@ export interface AirPlayAdapter {
    * stream or the receiver cannot be reached. Implementations should check the stream before
    * taking over the receiver, so a broken URL does not interrupt what is playing.
    */
-  play(target: TargetSelector, url: string, options?: { signal?: AbortSignal }): Promise<Playback>;
+  play(target: TargetSelector, url: string, options?: PlayOptions): Promise<Playback>;
   /** Stops everything and releases sockets. Called on Homebridge shutdown. */
   dispose(): Promise<void>;
 }

@@ -13,7 +13,7 @@ const quiet = { info() {}, warn() {}, error() {}, debug() {} };
 
 function setup(startDelayMs = 5) {
   const adapter = new MockAirPlayAdapter({ startDelayMs });
-  const manager = new RadioManager(adapter, { name: 'Living-Room' }, quiet);
+  const manager = new RadioManager(adapter, { name: 'Living-Room' }, quiet, [A, B, C]);
   const changes: Array<string | undefined> = [];
   manager.on('change', id => changes.push(id));
   const playing = () => [...adapter.active].map(p => p.url);
@@ -186,4 +186,75 @@ test('shutdown during a start does not leave it playing', async () => {
   await starting.catch(() => {});
   assert.deepEqual(playing(), []);
   assert.equal(manager.activeStationId, undefined);
+});
+
+const settle = (ms = 30) => new Promise(r => setTimeout(r, ms));
+const current = (adapter: MockAirPlayAdapter) => [...adapter.active][0] as MockPlayback;
+
+test('"next" from the receiver moves to the next station in config order', async () => {
+  const { adapter, manager, playing } = setup();
+  await manager.start(A);
+  current(adapter).command('next');
+  await settle();
+  assert.equal(manager.activeStationId, 'b');
+  assert.deepEqual(playing(), [B.url]);
+});
+
+test('"next" wraps from the last station to the first', async () => {
+  const { adapter, manager } = setup();
+  await manager.start(C);
+  current(adapter).command('next');
+  await settle();
+  assert.equal(manager.activeStationId, 'a');
+});
+
+test('"previous" wraps from the first station to the last', async () => {
+  const { adapter, manager } = setup();
+  await manager.start(A);
+  current(adapter).command('previous');
+  await settle();
+  assert.equal(manager.activeStationId, 'c');
+});
+
+test('repeated "next" steps through all stations', async () => {
+  const { adapter, manager } = setup();
+  await manager.start(A);
+  const seen: string[] = [];
+  for (let i = 0; i < 3; i++) {
+    current(adapter).command('next');
+    await settle();
+    seen.push(manager.activeStationId!);
+  }
+  assert.deepEqual(seen, ['b', 'c', 'a']);
+});
+
+test('a command from a replaced playback is ignored', async () => {
+  const { adapter, manager } = setup();
+  await manager.start(A);
+  const old = current(adapter);
+  await manager.start(B);
+  old.command('next'); // A's session is stopped; MockPlayback ignores it, and so would the manager
+  await settle();
+  assert.equal(manager.activeStationId, 'b');
+});
+
+test('"next" with a single configured station is a no-op', async () => {
+  const adapter = new MockAirPlayAdapter({ startDelayMs: 5 });
+  const manager = new RadioManager(adapter, { name: 'x' }, quiet, [A]);
+  await manager.start(A);
+  current(adapter).command('next');
+  await settle();
+  assert.equal(manager.activeStationId, 'a');
+  assert.equal(adapter.active.size, 1);
+});
+
+test('"next" to a station that fails keeps the current one playing', async () => {
+  const adapter = new MockAirPlayAdapter({ startDelayMs: 5 });
+  const errors: string[] = [];
+  const manager = new RadioManager(adapter, { name: 'x' }, { ...quiet, error: m => errors.push(m) }, [A, BROKEN]);
+  await manager.start(A);
+  current(adapter).command('next');
+  await settle();
+  assert.equal(manager.activeStationId, 'a');
+  assert.match(errors.join(), /Could not switch to Broken/);
 });

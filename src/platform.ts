@@ -54,7 +54,7 @@ export class SimpleRadioPlatform implements DynamicPlatformPlugin {
       void this.#checkTarget(config);
     }
 
-    this.#manager = new RadioManager(this.#adapter, config.target, log);
+    this.#manager = new RadioManager(this.#adapter, config.target, log, config.stations);
 
     const wanted = new Set<string>();
     const added: PlatformAccessory<StationContext>[] = [];
