@@ -76,7 +76,36 @@ Buffering behaviour:
 - `readFrames()` never waits, because the sender paces itself by wall clock. On an underrun it plays silence until 1 s is buffered again. If no data arrives for 15 s, the source fails.
 - Streams that aren't MP3 (AAC, Ogg, playlists) are rejected with a clear message.
 
+The stream is opened and prebuffered **before** the AirPlay session, so a broken URL fails in
+about 0.2 s without interrupting whatever the HomePod is playing. Connecting to the receiver times out after 10 s.
+
 Unit tests (FIFO, resampler): `npm test`.
+
+### Failure-case testing
+
+`npm run flaky-proxy` relays a real stream and then misbehaves after `after` seconds:
+
+```sh
+node --import tsx src/tools/flaky-proxy.ts &   # run node directly so `kill %1` stops it
+npm run radio -- --address 192.168.1.50 --gain 0 --url "http://127.0.0.1:8765/?mode=stall&after=6"   # or mode=close / mode=reset
+```
+
+- 2026-12-22: silent failure cases, all against Living-Room with gain 0:
+
+  | Case | Result |
+  |---|---|
+  | DNS failure | Fails in 0.1 s: `getaddrinfo ENOTFOUND …`. HomePod not contacted. |
+  | HTTP 404 | `Server answered 404`. HomePod not contacted. |
+  | AAC stream (`audio/aac`) | Rejected in 0.25 s with "only MP3 streams are supported". |
+  | HTML page | Rejected as `text/html`. |
+  | Server stalls mid-stream | Buffer plays out, then silence, then fails after 15 s with no data. Session closed cleanly. |
+  | Server closes mid-stream | Buffer plays out, then the stream ends normally (exit 0). |
+  | Connection reset mid-stream | Buffer plays out (6 s), then fails with `other side closed`. |
+  | Receiver refuses (127.0.0.1) | `ECONNREFUSED` immediately. |
+  | Receiver never answers (192.0.2.1) | "receiver did not answer within 10s". |
+  | Normal run afterwards | 25 s, 0% loss, clean stop. The HomePod was not left stuck. |
+
+  Bugs found and fixed along the way: a reset discarded buffered audio; DNS errors only said "fetch failed"; an unanswered connect hung for about 30 s and ignored stop; broken URLs took over the HomePod before failing. Also: **`connect()`'s `signal` is the session's lifetime signal, not a handshake timeout.** Aborting it later kills a running stream.
 
 ## What to record
 
@@ -89,5 +118,5 @@ Unit tests (FIFO, resampler): `npm test`.
 - [ ] Radio is audible and sounds right, including the resampled DLF stream.
 - [ ] 15+ minutes of radio with no underruns (watch `underruns`, `dropped`, `loss`).
 - [ ] Switching stations: stop one run and start another right away.
-- [ ] Failures: an invalid URL, an AAC URL, and pulling the network mid-stream.
+- [x] Failures: invalid URL, AAC URL, and network failures mid-stream (simulated with the flaky proxy).
 - [ ] Whether NTP is enough, or whether `--ptp` is needed. The library says production streams use NTP.

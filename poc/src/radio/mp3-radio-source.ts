@@ -62,6 +62,9 @@ export class Mp3RadioSource implements AudioSource {
   #resampler?: LinearResampler;
   #state: Mp3RadioStats['state'] = 'idle';
   #error?: Error;
+  /** A network error that arrived while audio was still buffered; raised once the buffer is played out. */
+  #pendingError?: Error;
+  #starting?: Promise<void>;
   #lastDataAt = 0;
   #bufferWaiters: Array<() => void> = [];
 
@@ -114,8 +117,15 @@ export class Mp3RadioSource implements AudioSource {
     };
   }
 
-  async start(): Promise<void> {
-    if (this.#state !== 'idle') throw new RadioStreamError(`start() called in state ${this.#state}`);
+  /**
+   * Connects and prebuffers. Idempotent: call it yourself before `streamAudio()` to check the
+   * stream before taking over the receiver; the sender's own call then reuses the same promise.
+   */
+  start(): Promise<void> {
+    return (this.#starting ??= this.#start());
+  }
+
+  async #start(): Promise<void> {
     this.#state = 'connecting';
     this.#abort = new AbortController();
 
@@ -128,7 +138,7 @@ export class Mp3RadioSource implements AudioSource {
       // No Icy-MetaData header: the server then sends plain MP3 without interleaved metadata.
       response = await fetch(this.#opt.url, { signal: this.#abort.signal, headers: { 'User-Agent': 'airplay-radio-poc/0.0' } });
     } catch (err) {
-      throw this.#fail(this.#abort.signal.reason instanceof Error ? this.#abort.signal.reason : new RadioStreamError(`Could not connect: ${(err as Error).message}`));
+      throw this.#fail(this.#abort.signal.reason instanceof Error ? this.#abort.signal.reason : new RadioStreamError(`Could not connect: ${describeError(err)}`));
     } finally {
       clearTimeout(connectTimer);
     }
@@ -161,7 +171,10 @@ export class Mp3RadioSource implements AudioSource {
       case 'failed':
         throw this.#error!;
       case 'ended':
-        if (this.#fifo.frames === 0) return null;
+        if (this.#fifo.frames === 0) {
+          if (this.#pendingError) throw this.#fail(this.#pendingError);
+          return null;
+        }
         break;
       case 'rebuffering':
         if (this.#fifo.frames >= this.#opt.rebufferSeconds * AUDIO_SAMPLE_RATE) {
@@ -221,7 +234,16 @@ export class Mp3RadioSource implements AudioSource {
     } catch (err) {
       if (this.#state === 'stopped' || this.#state === 'failed') return;
       const reason = this.#abort?.signal.reason;
-      this.#fail(reason instanceof Error ? reason : new RadioStreamError(`Stream read failed: ${(err as Error).message}`));
+      const error = reason instanceof Error ? reason : new RadioStreamError(`Stream read failed: ${describeError(err)}`);
+      if (this.#fifo.frames > 0 && this.#state !== 'connecting' && this.#state !== 'buffering') {
+        // Play out what is buffered, then fail.
+        this.#log(`${error.message}; playing out ${this.stats.bufferedSeconds.toFixed(1)}s of buffered audio`);
+        this.#pendingError = error;
+        this.#state = 'ended';
+        this.#notifyBuffer();
+      } else {
+        this.#fail(error);
+      }
     }
   }
 
@@ -276,7 +298,7 @@ export class Mp3RadioSource implements AudioSource {
         if (this.#state === 'failed') { cleanup(); reject(this.#error); return true; }
         if (this.#state === 'stopped') { cleanup(); reject(new RadioStreamError('Stopped while buffering')); return true; }
         if (this.#fifo.frames >= needed || (this.#state === 'ended' && this.#fifo.frames > 0)) { cleanup(); resolve(); return true; }
-        if (this.#state === 'ended') { cleanup(); reject(this.#fail(new RadioStreamError('Stream ended before any audio was decoded'))); return true; }
+        if (this.#state === 'ended') { cleanup(); reject(this.#fail(this.#pendingError ?? new RadioStreamError('Stream ended before any audio was decoded'))); return true; }
         return false;
       };
       const waiter = () => { if (!check()) this.#bufferWaiters.push(waiter); };
@@ -303,6 +325,16 @@ export class Mp3RadioSource implements AudioSource {
     }
     return this.#error ?? error;
   }
+}
+
+/** The message of an error plus its cause chain: undici puts the real reason ("ENOTFOUND …") in `cause`. */
+function describeError(err: unknown): string {
+  const parts: string[] = [];
+  for (let e: unknown = err; e instanceof Error && parts.length < 4; e = e.cause) {
+    const code = (e as NodeJS.ErrnoException).code;
+    parts.push(code && !e.message.includes(code) ? `${e.message} (${code})` : e.message);
+  }
+  return parts.join(': ') || String(err);
 }
 
 function toInt16(x: number): number {

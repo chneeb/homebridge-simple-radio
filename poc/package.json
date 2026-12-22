@@ -12,7 +12,8 @@
     "tone": "tsx src/sine-tone.ts",
     "typecheck": "tsc --noEmit",
     "radio": "tsx src/radio.ts",
-    "test": "node --import tsx --test test/*.test.ts"
+    "test": "node --import tsx --test test/*.test.ts",
+    "flaky-proxy": "tsx src/tools/flaky-proxy.ts"
   },
   "dependencies": {
     "@apple-protocols/airplay": "1.0.0-beta.2",

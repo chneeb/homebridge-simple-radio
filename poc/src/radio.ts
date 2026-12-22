@@ -21,6 +21,8 @@ import {
 import { Mp3RadioSource } from './radio/mp3-radio-source.ts';
 import { displayName, findTarget } from './targets.ts';
 
+const CONNECT_TIMEOUT_MS = 10_000;
+
 const STATIONS: Record<string, string> = {
   dlf: 'https://st01.sslstream.dlf.de/dlf/01/128/mp3/stream.mp3',
   paradise: 'https://stream.radioparadise.com/mp3-128',
@@ -123,6 +125,7 @@ async function runAirPlay(): Promise<number> {
   let session: AirPlaySession | undefined;
   let playback: AudioPlayback | undefined;
   let statsTimer: NodeJS.Timeout | undefined;
+  let connectTimedOut = false;
   try {
     if (args.address) {
       target = { address: args.address, port: Number(args.port) };
@@ -133,13 +136,25 @@ async function runAirPlay(): Promise<number> {
       log(`Found ${displayName(result)} at ${result.address}`);
     }
 
-    await timing.listen();
-    log('Connecting...');
-    session = await connect(target, { timing });
-    session.on('closed', (reason, error) => log(`Session closed: ${reason}${error ? ` (${error.message})` : ''}`));
-    log(`Connected. Starting ${url} at ${volumeDb} dB, gain ${gain}...`);
+    // Check the stream first: a broken URL must not take over (and interrupt) the receiver.
+    log(`Opening ${url}...`);
+    await source.start();
 
-    // streamAudio() starts the source (connect + prebuffer) before it sends the first packet.
+    await timing.listen();
+    log('Connecting to receiver...');
+    // connect()'s signal ends the whole session when aborted, not just the handshake, so the
+    // timeout is a timer that is cleared once connected; stopping still ends the session.
+    const sessionAbort = new AbortController();
+    stopController.signal.addEventListener('abort', () => sessionAbort.abort(), { once: true });
+    const connectTimer = setTimeout(() => { connectTimedOut = true; sessionAbort.abort(); }, CONNECT_TIMEOUT_MS);
+    try {
+      session = await connect(target, { timing, signal: sessionAbort.signal });
+    } finally {
+      clearTimeout(connectTimer);
+    }
+    session.on('closed', (reason, error) => log(`Session closed: ${reason}${error ? ` (${error.message})` : ''}`));
+    log(`Connected. Streaming at ${volumeDb} dB, gain ${gain}...`);
+
     playback = await session.streamAudio(source, { volumeDb, signal: stopController.signal });
     log(gain === 0 ? 'Streaming (silent, gain 0).' : 'Streaming — radio should be audible now.');
 
@@ -161,6 +176,10 @@ async function runAirPlay(): Promise<number> {
     return 0;
   } catch (err) {
     if (stopController.signal.aborted) { log('Stopped.'); return 0; }
+    if (connectTimedOut) {
+      log(`FAILED: receiver did not answer within ${CONNECT_TIMEOUT_MS / 1000}s`);
+      return 1;
+    }
     log(`FAILED: ${(err as Error).name}: ${(err as Error).message}`);
     logStats();
     return 1;
