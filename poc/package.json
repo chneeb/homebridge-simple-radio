@@ -10,11 +10,14 @@
   "scripts": {
     "discover": "tsx src/discover.ts",
     "tone": "tsx src/sine-tone.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "radio": "tsx src/radio.ts",
+    "test": "node --import tsx --test test/*.test.ts"
   },
   "dependencies": {
     "@apple-protocols/airplay": "1.0.0-beta.2",
-    "@apple-protocols/core": "1.0.0-beta.2"
+    "@apple-protocols/core": "1.0.0-beta.2",
+    "mpg123-decoder": "1.0.3"
   },
   "devDependencies": {
     "@types/node": "22.20.8",

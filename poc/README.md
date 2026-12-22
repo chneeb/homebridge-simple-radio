@@ -1,4 +1,4 @@
-# AirPlay 2 POC (Phase A, steps 1–2)
+# AirPlay 2 POC (Phase A)
 
 A standalone check that `@apple-protocols/airplay` can reach and stream to a HomePod mini,
 with no Homebridge and no audio decoder involved.
@@ -48,6 +48,35 @@ Ctrl+C stops early (press it twice to force-quit).
 ## Results
 
 - 2026-12-22: silent run to Living-Room (HomePod mini, 192.168.1.50). Discovery took about 4 s, transient pairing and connect about 0.75 s, stream setup about 1.1 s. 625 packets, 0 retransmit requests, 0% loss, normal end and session close. `supportsUrlPlayback` is false, which confirms the decode-and-stream approach. Nothing has been listened to yet.
+- 2026-12-22: radio dry runs, 20 s each. Deutschlandfunk sends **48 kHz** even though its `ice-audio-info` header says 44100, so it is resampled. Radio Paradise is 44.1 kHz and bursts about 10 s on connect (this caused a 6 s skip with the earlier 8 s cap, now fixed). No underruns, no decode errors. In the WAV analysis, DLF peaks at -5 dBFS with no clicks or gaps. Radio Paradise has loud mastering (2 clipped samples) and some large jumps, which are percussion transients, not artefacts.
+- 2026-12-22: silent radio run (DLF, gain 0) to Living-Room. The ~0.4 s prebuffer after SETUP was accepted, 1202 RTP packets were sent with 0 retransmits and 0% loss, and the stop closed the session cleanly.
+
+## Step 3: MP3 radio
+
+Pipeline: `fetch` → `mpg123-decoder` (WASM, no native code) → linear resampler to 44.1 kHz →
+s16be stereo → FIFO → `streamAudio()`. Code is in `src/radio/`.
+
+```sh
+# No HomePod: decode and pace in real time, write a WAV to check with headphones
+npm run radio -- --station dlf --dry-run --seconds 20 --wav /tmp/dlf.wav
+
+# Silent stream to the HomePod (gain 0), then quiet
+npm run radio -- --station dlf --target Living-Room --volume=-30 --gain 0
+npm run radio -- --station dlf --target Living-Room --volume=-30 --gain 0.2
+
+# Any MP3 URL, until Ctrl+C
+npm run radio -- --url https://stream.radioparadise.com/mp3-128 --target Living-Room --seconds 0
+```
+
+Built-in stations: `dlf` (Deutschlandfunk) and `paradise` (Radio Paradise 128k MP3).
+
+Buffering behaviour:
+- Up to 2 s of prebuffer before the first packet. Most servers send a burst of about 10 s on connect, so the buffer usually sits at 5–10 s after that.
+- The cap is 20 s. Above it, the oldest audio is cut back to 10 s, which covers clock drift between the station and this machine.
+- `readFrames()` never waits, because the sender paces itself by wall clock. On an underrun it plays silence until 1 s is buffered again. If no data arrives for 15 s, the source fails.
+- Streams that aren't MP3 (AAC, Ogg, playlists) are rejected with a clear message.
+
+Unit tests (FIFO, resampler): `npm test`.
 
 ## What to record
 
@@ -57,4 +86,8 @@ Ctrl+C stops early (press it twice to force-quit).
 - [ ] The packet stats show little or no loss and few retransmits.
 - [ ] Both stop paths (natural end and Ctrl+C) leave the HomePod usable from the iPhone or Siri right away.
 - [ ] A second run right after the first works.
+- [ ] Radio is audible and sounds right, including the resampled DLF stream.
+- [ ] 15+ minutes of radio with no underruns (watch `underruns`, `dropped`, `loss`).
+- [ ] Switching stations: stop one run and start another right away.
+- [ ] Failures: an invalid URL, an AAC URL, and pulling the network mid-stream.
 - [ ] Whether NTP is enough, or whether `--ptp` is needed. The library says production streams use NTP.
