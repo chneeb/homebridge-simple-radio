@@ -33,6 +33,8 @@ export type AirPlay2AdapterOptions = {
 /** DACP-style values and MediaRemote command numbers that end a live stream (pause, play/pause, stop). */
 const STOP_COMMANDS = new Set(['paus', 'pause', 'stop', 'playpause']);
 const STOP_MODERN_COMMANDS = new Set([1, 2, 3]);
+/** Same cadence as the library's keepalive on the audio session. */
+const PARENT_KEEPALIVE_MS = 2000;
 /** Pause commands this soon after a stream starts are not from the user. */
 const STARTUP_COMMAND_GRACE_MS = 3000;
 
@@ -75,7 +77,7 @@ export class AirPlay2Adapter implements AirPlayAdapter {
       else if (entry.group === 'error') this.#log.error(msg);
       else if (entry.group === 'warn') this.#log.warn(msg);
       else this.#log.debug(msg);
-    }, { silenceConsole: true, groups: ['error', 'warn', 'info'] });
+    }, { silenceConsole: true, groups: ['error', 'warn', 'info', 'net'] });
   }
 
   async discoverTargets(): Promise<DiscoveredTarget[]> {
@@ -107,6 +109,7 @@ export class AirPlay2Adapter implements AirPlayAdapter {
       await timing.listen();
       const logId = `simple-radio#${++this.#playSeq}`;
       session = await this.#connectWithRetry(selector, timing, logId, signal);
+      this.#keepParentAlive(session);
       signal?.throwIfAborted();
 
       // 3. Stream.
@@ -153,7 +156,8 @@ export class AirPlay2Adapter implements AirPlayAdapter {
     if (!playback) {
       this.#log.debug(`HomePod media command ${label} for a finished session; ignored`);
     } else if (!isStop) {
-      this.#log.info(`HomePod media command ${label} ignored (only stop/pause is supported)`);
+      // e.g. "dvlc" (device volume changed) when the volume is adjusted: nothing to do.
+      this.#log.debug(`HomePod media command ${label} ignored (only stop/pause is supported)`);
     } else if (playback.ageMs < STARTUP_COMMAND_GRACE_MS) {
       // Right after a session starts (notably during a station switch) the HomePod sends a pause
       // that is not from the user; observed in testing.
@@ -162,6 +166,31 @@ export class AirPlay2Adapter implements AirPlayAdapter {
       this.#log.info(`HomePod asked to ${label} (e.g. "Hey Siri, stop"): stopping ${playback.url}`);
       void playback.stopByReceiver();
     }
+  }
+
+  /**
+   * The audio stream runs on a child session that sends its own /feedback keepalive, but it ends
+   * when the parent session from connect() ends — and the parent sends none. The HomePod closes
+   * that idle connection after ~90–100 s, taking the stream with it. Keep the parent alive the
+   * same way: POST /feedback every 2 s until the session ends.
+   */
+  #keepParentAlive(session: AirPlaySession): void {
+    let first = true;
+    let failures = 0;
+    const timer = setInterval(async () => {
+      try {
+        const res = await session.control.feedback();
+        if (first) {
+          first = false;
+          this.#log.debug(`Parent session keepalive: HomePod answered ${res.status}`);
+        }
+        failures = 0;
+      } catch (err) {
+        if (session.signal.aborted) return;
+        if (++failures === 3) this.#log.warn(`Parent session keepalive failing: ${(err as Error).message}`);
+      }
+    }, PARENT_KEEPALIVE_MS);
+    session.signal.addEventListener('abort', () => clearInterval(timer), { once: true });
   }
 
   async #connectWithRetry(selector: TargetSelector, timing: TimingServer, logId: string, signal?: AbortSignal): Promise<AirPlaySession> {
@@ -245,7 +274,11 @@ class AirPlay2Playback implements Playback {
       async err => {
         await cleanup();
         if (this.#stopping) return;
-        const reason = session.closeReason === 'remote' ? 'the HomePod ended the session (another device may have taken over)' : (err as Error).message;
+        const reason = session.closeReason === 'remote'
+          ? 'the HomePod closed the connection (another device may have taken over)'
+          : session.closeReason === 'timeout'
+            ? 'the HomePod stopped answering'
+            : (err as Error).message;
         throw new Error(reason);
       },
     );
