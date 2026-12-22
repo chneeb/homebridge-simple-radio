@@ -5,7 +5,9 @@
  *
  *   npm run tone -- --target "HomePod"            # match by name/host/address substring
  *   npm run tone -- --address 192.168.1.50        # skip discovery
- *   npm run tone -- --target Kitchen --seconds 60 --freq 330 --volume -30
+ *   npm run tone -- --target Kitchen --seconds 60 --freq 330 --volume=-30
+ *   npm run tone -- --target Kitchen --seconds 3 --volume=-30 --amplitude 0.05   # quiet
+ *   npm run tone -- --target Kitchen --amplitude 0                               # silent pipeline test
  *   npm run tone -- --target Kitchen --ptp        # experimental PTP timing instead of NTP
  *
  * Ctrl+C stops early and should still leave the HomePod in a clean state.
@@ -31,6 +33,7 @@ const { values: args } = parseArgs({
     seconds: { type: 'string', short: 's', default: '20' },
     freq: { type: 'string', short: 'f', default: '440' },
     volume: { type: 'string', short: 'v', default: '-25' },
+    amplitude: { type: 'string', default: '0.3' },
     ptp: { type: 'boolean', default: false },
   },
 });
@@ -43,8 +46,9 @@ if (!args.target && !args.address) {
 const seconds = Number(args.seconds);
 const frequency = Number(args.freq);
 const volumeDb = Number(args.volume);
-if (!(seconds > 0) || !(frequency > 0) || !(volumeDb <= 0 && volumeDb >= -144)) {
-  console.error('Invalid --seconds, --freq or --volume (volume is dB, -144..0).');
+const amplitude = Number(args.amplitude);
+if (!(seconds > 0) || !(frequency > 0) || !(volumeDb <= 0 && volumeDb >= -144) || !(amplitude >= 0 && amplitude <= 1)) {
+  console.error('Invalid --seconds, --freq, --volume (dB, -144..0) or --amplitude (0..1).');
   process.exit(2);
 }
 
@@ -97,10 +101,12 @@ try {
   log(`Connected. URL playback supported: ${session.supportsUrlPlayback}`);
   session.on('closed', (reason, error) => log(`Session closed: ${reason}${error ? ` (${error.message})` : ''}`));
 
-  const source = new SineSource({ frequency, durationSeconds: seconds });
-  log(`Starting ${frequency} Hz tone for ${seconds}s at ${volumeDb} dB...`);
+  const source = new SineSource({ frequency, durationSeconds: seconds, amplitude });
+  log(amplitude === 0
+    ? `Starting ${seconds}s of digital silence at ${volumeDb} dB...`
+    : `Starting ${frequency} Hz tone for ${seconds}s at ${volumeDb} dB, amplitude ${amplitude}...`);
   playback = await session.streamAudio(source, { volumeDb, ptpMaster: ptp });
-  log('Stream set up — you should hear the tone now.');
+  log(amplitude === 0 ? 'Stream set up (silent).' : 'Stream set up — you should hear the tone now.');
 
   const statsTimer = setInterval(() => {
     const s = playback!.stats;

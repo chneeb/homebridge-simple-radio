@@ -11,6 +11,7 @@ export class SineSource implements AudioSource {
   readonly #frequency: number;
   readonly #amplitude: number;
   readonly #totalFrames: number;
+  readonly #fadeFrames: number;
   #frame = 0;
   #stopped = false;
 
@@ -19,6 +20,8 @@ export class SineSource implements AudioSource {
     // Keep well below full scale; the volume is also set via volumeDb.
     this.#amplitude = Math.round(32767 * (options.amplitude ?? 0.3));
     this.#totalFrames = Math.round(options.durationSeconds * AUDIO_SAMPLE_RATE);
+    // Short linear fade in/out so the tone starts and stops without a click.
+    this.#fadeFrames = Math.max(1, Math.min(Math.round(0.05 * AUDIO_SAMPLE_RATE), Math.floor(this.#totalFrames / 2)));
   }
 
   get duration(): number {
@@ -50,7 +53,9 @@ export class SineSource implements AudioSource {
     const step = (2 * Math.PI * this.#frequency) / AUDIO_SAMPLE_RATE;
 
     for (let i = 0; i < frames; i++) {
-      const sample = Math.round(this.#amplitude * Math.sin(step * (this.#frame + i)));
+      const n = this.#frame + i;
+      const gain = Math.min(1, n / this.#fadeFrames, (this.#totalFrames - n) / this.#fadeFrames);
+      const sample = Math.round(this.#amplitude * gain * Math.sin(step * n));
       for (let ch = 0; ch < AUDIO_CHANNELS; ch++) {
         buffer.writeInt16BE(sample, i * bytesPerFrame + ch * 2);
       }

@@ -23,9 +23,13 @@ A HomePod mini reports model `AudioAccessory5,1`.
 
 ## Step 2: sine tone
 
+Start with the silent and quiet variants:
+
 ```sh
+npm run tone -- --target Living-Room --seconds 5 --volume=-30 --amplitude 0      # silent: digital silence, whole pipeline
+npm run tone -- --target Living-Room --seconds 3 --volume=-30 --amplitude 0.05   # quiet 3 s tone
 npm run tone -- --target Living-Room
-npm run tone -- --address 192.168.1.50 --seconds 60 --freq 330 --volume -30
+npm run tone -- --address 192.168.1.50 --seconds 60 --freq 330 --volume=-30
 npm run tone -- --target Living-Room --ptp    # experimental PTP timing instead of NTP
 ```
 
@@ -35,10 +39,15 @@ npm run tone -- --target Living-Room --ptp    # experimental PTP timing instead 
 | `--address`, `-a` | | Connect directly and skip discovery |
 | `--seconds`, `-s` | 20 | Length of the tone; the source then ends, which tests the normal TEARDOWN path |
 | `--freq`, `-f` | 440 | Tone frequency in Hz |
-| `--volume`, `-v` | -25 | Stream volume in dB (-144 to 0) |
+| `--volume`, `-v` | -25 | Stream volume in dB. -30 is the quietest audible level; anything lower is mute. Negative values need `=`, as in `--volume=-30` |
+| `--amplitude` | 0.3 | Signal level, 0 to 1. 0 sends digital silence |
 | `--ptp` | off | Use the library's experimental PTP master |
 
 Ctrl+C stops early (press it twice to force-quit).
+
+## Results
+
+- 2026-12-22: silent run to Living-Room (HomePod mini, 192.168.1.50). Discovery took about 4 s, transient pairing and connect about 0.75 s, stream setup about 1.1 s. 625 packets, 0 retransmit requests, 0% loss, normal end and session close. `supportsUrlPlayback` is false, which confirms the decode-and-stream approach. Nothing has been listened to yet.
 
 ## What to record
 
