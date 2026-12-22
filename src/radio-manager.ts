@@ -126,7 +126,7 @@ export class RadioManager extends EventEmitter<Events> {
       this.#active = undefined;
       if (this.#replacing === playback) this.#log.debug(`${station.name} ended while being replaced`);
       else if (err) this.#log.error(`${station.name} stopped: ${err.message}`);
-      else this.#log.info(`${station.name} ended`);
+      else this.#log.info(`${station.name} stopped on the receiver`);
       this.emit('change', undefined);
     };
     playback.ended.then(() => onEnd(), err => onEnd(err as Error));

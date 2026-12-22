@@ -4,6 +4,8 @@ import type { RadioManager } from './radio-manager.js';
 
 export type StationContext = {
   stationId: string;
+  /** The config name last pushed to Home; a rename in the Home app is kept until this changes. */
+  nameFromConfig?: string;
 };
 
 /** One station as a HomeKit Switch. */
@@ -28,11 +30,16 @@ export class StationAccessory {
 
     this.#service = accessory.getService(Service.Switch) ?? accessory.addService(Service.Switch, station.name);
     this.#service.setCharacteristic(Characteristic.Name, station.name);
-    // ConfiguredName is what Home shows and Siri matches; keep it in sync with the config.
+    // ConfiguredName is what Home shows and Siri matches. Push the config name only for a new
+    // accessory or when the name in the config changed, so a rename in the Home app survives
+    // restarts.
     if (!this.#service.testCharacteristic(Characteristic.ConfiguredName)) {
       this.#service.addOptionalCharacteristic(Characteristic.ConfiguredName);
     }
-    this.#service.setCharacteristic(Characteristic.ConfiguredName, station.name);
+    if (accessory.context.nameFromConfig !== station.name) {
+      this.#service.setCharacteristic(Characteristic.ConfiguredName, station.name);
+      accessory.context.nameFromConfig = station.name;
+    }
 
     this.#service.getCharacteristic(Characteristic.On)
       .onGet(() => this.#isOn())

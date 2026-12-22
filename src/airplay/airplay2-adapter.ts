@@ -9,6 +9,7 @@ import {
   type AudioPlayback,
 } from '@apple-protocols/airplay';
 import { reporter } from '@apple-protocols/core';
+import { Plist } from '@apple-protocols/core/encoding';
 import type { AirPlayAdapter, DiscoveredTarget, Playback, TargetSelector } from '../adapter.js';
 import { Mp3RadioSource } from './mp3-radio-source.js';
 
@@ -29,6 +30,12 @@ export type AirPlay2AdapterOptions = {
   readonly gain?: number;
 };
 
+/** DACP-style values and MediaRemote command numbers that end a live stream (pause, play/pause, stop). */
+const STOP_COMMANDS = new Set(['paus', 'pause', 'stop', 'playpause']);
+const STOP_MODERN_COMMANDS = new Set([1, 2, 3]);
+/** Pause commands this soon after a stream starts are not from the user. */
+const STARTUP_COMMAND_GRACE_MS = 3000;
+
 /** How long a discovered address is trusted before rediscovering. HomePods keep DHCP leases for long. */
 const TARGET_CACHE_MS = 30 * 60_000;
 
@@ -42,6 +49,9 @@ export class AirPlay2Adapter implements AirPlayAdapter {
   readonly #connectTimeoutMs: number;
   readonly #gain: number;
   readonly #active = new Set<AirPlay2Playback>();
+  /** Playbacks by the logger id their sessions log under, to route receiver commands. */
+  readonly #byLogId = new Map<string, AirPlay2Playback>();
+  #playSeq = 0;
   #cache = new Map<string, { target: AirPlayTarget; name: string; at: number }>();
 
   constructor(options: AirPlay2AdapterOptions) {
@@ -52,6 +62,12 @@ export class AirPlay2Adapter implements AirPlayAdapter {
 
     // The library is silent by default; route its warnings and errors into the Homebridge log.
     reporter.setSink(entry => {
+      // Receiver commands (e.g. from "Hey Siri, stop") only reach us through the log: the
+      // library keeps an audio session's event channel private.
+      if (entry.args[1] === 'Received command:' && entry.deviceId) {
+        this.#onReceiverCommand(entry.deviceId, entry.args[2], entry.args[3]);
+        return;
+      }
       const msg = `[airplay] ${entry.args.map(a => (a instanceof Error ? a.message : String(a))).join(' ')}`;
       // The library tries to send TEARDOWN on a connection that stop() or a receiver takeover
       // already closed. Expected; real failures surface through Playback.ended.
@@ -89,13 +105,18 @@ export class AirPlay2Adapter implements AirPlayAdapter {
 
       // 2. Then the receiver. A cached address that stopped answering gets one rediscovery.
       await timing.listen();
-      session = await this.#connectWithRetry(selector, timing, signal);
+      const logId = `simple-radio#${++this.#playSeq}`;
+      session = await this.#connectWithRetry(selector, timing, logId, signal);
       signal?.throwIfAborted();
 
       // 3. Stream.
       const audio = await session.streamAudio(source, { volumeDb: this.#volumeDb });
-      const playback = new AirPlay2Playback(session, audio, source, timing, () => this.#active.delete(playback));
+      const playback = new AirPlay2Playback(session, audio, source, timing, url, () => {
+        this.#active.delete(playback);
+        this.#byLogId.delete(logId);
+      });
       this.#active.add(playback);
+      this.#byLogId.set(logId, playback);
       return playback;
     } catch (err) {
       await source.stop();
@@ -112,16 +133,47 @@ export class AirPlay2Adapter implements AirPlayAdapter {
     reporter.clearSink();
   }
 
-  async #connectWithRetry(selector: TargetSelector, timing: TimingServer, signal?: AbortSignal): Promise<AirPlaySession> {
+  /**
+   * "Hey Siri, stop" (or pause from Control Center) does not stop AirPlay audio on the HomePod:
+   * it sends the sender a media command, e.g.
+   *   { type: 'sendMediaRemoteCommand', value: 'paus', modernMediaRemoteCommand: '1', params: {…} }
+   * A live radio cannot pause, so pause, stop and play/pause all stop the stream.
+   */
+  #onReceiverCommand(logId: string, type: unknown, data: unknown): void {
+    const playback = this.#byLogId.get(logId);
+    if (type !== 'sendMediaRemoteCommand') {
+      this.#log.debug(`HomePod command ${String(type)} for ${playback?.url ?? logId}: ${describePlist(data)}`);
+      return;
+    }
+    const d = (data ?? {}) as Record<string, unknown>;
+    const value = String(d.value ?? '');
+    const modern = Number(d.modernMediaRemoteCommand);
+    const isStop = STOP_COMMANDS.has(value) || STOP_MODERN_COMMANDS.has(modern);
+    const label = `${value || '?'}/${Number.isNaN(modern) ? '?' : modern}`;
+    if (!playback) {
+      this.#log.debug(`HomePod media command ${label} for a finished session; ignored`);
+    } else if (!isStop) {
+      this.#log.info(`HomePod media command ${label} ignored (only stop/pause is supported)`);
+    } else if (playback.ageMs < STARTUP_COMMAND_GRACE_MS) {
+      // Right after a session starts (notably during a station switch) the HomePod sends a pause
+      // that is not from the user; observed in testing.
+      this.#log.info(`HomePod media command ${label} ignored: stream started ${playback.ageMs} ms ago`);
+    } else {
+      this.#log.info(`HomePod asked to ${label} (e.g. "Hey Siri, stop"): stopping ${playback.url}`);
+      void playback.stopByReceiver();
+    }
+  }
+
+  async #connectWithRetry(selector: TargetSelector, timing: TimingServer, logId: string, signal?: AbortSignal): Promise<AirPlaySession> {
     const first = await this.#resolve(selector, false);
     try {
-      return await this.#connect(first.target, first.name, timing, signal);
+      return await this.#connect({ ...first.target, id: logId }, first.name, timing, signal);
     } catch (err) {
       if (signal?.aborted || selector.address) throw err;
       this.#log.debug(`Connecting to ${first.name} at ${first.target.address} failed (${(err as Error).message}); rediscovering`);
       const fresh = await this.#resolve(selector, true);
       if (fresh.target.address === first.target.address) throw err;
-      return this.#connect(fresh.target, fresh.name, timing, signal);
+      return this.#connect({ ...fresh.target, id: logId }, fresh.name, timing, signal);
     }
   }
 
@@ -164,13 +216,16 @@ export class AirPlay2Adapter implements AirPlayAdapter {
 
 class AirPlay2Playback implements Playback {
   readonly ended: Promise<void>;
+  readonly url: string;
   readonly #session: AirPlaySession;
   readonly #audio: AudioPlayback;
   readonly #source: Mp3RadioSource;
   readonly #timing: TimingServer;
+  readonly #startedAt = Date.now();
   #stopping = false;
 
-  constructor(session: AirPlaySession, audio: AudioPlayback, source: Mp3RadioSource, timing: TimingServer, onDone: () => void) {
+  constructor(session: AirPlaySession, audio: AudioPlayback, source: Mp3RadioSource, timing: TimingServer, url: string, onDone: () => void) {
+    this.url = url;
     this.#session = session;
     this.#audio = audio;
     this.#source = source;
@@ -197,6 +252,15 @@ class AirPlay2Playback implements Playback {
     this.ended.catch(() => {}); // RadioManager listens; avoid unhandled rejections before it does
   }
 
+  get ageMs(): number {
+    return Date.now() - this.#startedAt;
+  }
+
+  /** The receiver asked us to stop: end normally (ended resolves), so the switch turns off without an error. */
+  async stopByReceiver(): Promise<void> {
+    await this.stop();
+  }
+
   async stop(): Promise<void> {
     if (!this.#stopping) {
       this.#stopping = true;
@@ -211,6 +275,27 @@ class AirPlay2Playback implements Playback {
 export function volumeToDb(volume: number): number {
   const v = Math.min(100, Math.max(0, volume));
   return v === 0 ? -144 : -30 + (30 * v) / 100;
+}
+
+/** Compact JSON of a plist value; nested binary plists are decoded, other binary data shown as hex. */
+function describePlist(value: unknown): string {
+  const seen = (v: unknown, depth: number): unknown => {
+    if (depth > 6) return '…';
+    if (v instanceof ArrayBuffer || ArrayBuffer.isView(v)) {
+      const bytes = v instanceof ArrayBuffer ? new Uint8Array(v) : new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
+      if (Buffer.from(bytes.subarray(0, 8)).toString('latin1') === 'bplist00') {
+        try { return { bplist: seen(Plist.parse(bytes.slice().buffer), depth + 1) }; } catch { /* fall through */ }
+      }
+      return `<${bytes.length} bytes ${Buffer.from(bytes.subarray(0, 48)).toString('hex')}${bytes.length > 48 ? '…' : ''}>`;
+    }
+    if (typeof v === 'bigint') return v.toString();
+    if (Array.isArray(v)) return v.map(x => seen(x, depth + 1));
+    if (v && typeof v === 'object' && !(v instanceof Date)) {
+      return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, seen(x, depth + 1)]));
+    }
+    return v;
+  };
+  try { return JSON.stringify(seen(value, 0)); } catch { return String(value); }
 }
 
 function displayName(result: AirPlayDiscoveryResult): string {

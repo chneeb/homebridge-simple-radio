@@ -28,6 +28,8 @@ Internet radio stations as HomeKit switches, played on a HomePod mini via AirPla
 - Turning off a station that is not playing does nothing, so a stale switch never stops another station.
 - If a station fails to start, the switch goes back to off and Home shows "No Response" for that request.
 - If a stream ends on its own (server gone, or the HomePod taken over), its switch turns off.
+- "Hey Siri, stop" or "pause" on the HomePod (or pause in Control Center) stops the station and turns its switch off. The HomePod doesn't stop AirPlay audio itself; it sends the sender a pause command, which the plugin treats as stop. Pause commands in a stream's first 3 s are ignored, because the HomePod sends one by itself on takeover.
+- Renaming a station in the Home app sticks across restarts. The config name is only pushed to Home when a station is first added, or when its name in the config changes.
 - Nothing plays after a Homebridge restart.
 - The accessory identity is the station's `id`, or its name if there is no `id`, so reordering stations keeps their rooms and automations. Set `id` before you rename a station.
 
