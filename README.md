@@ -77,7 +77,7 @@ In the Homebridge UI, open **Plugins → Simple Radio → Settings** and fill in
   "target": { "name": "Living-Room" },
   "stations": [
     { "name": "Radio Gong", "url": "https://radiogong-live.cast.addradio.de/radiogong/live/mp3/high" },
-    { "name": "Antenne Bayern", "url": "https://stream.antenne.de/antenne" },
+    { "name": "egoFM", "url": "https://streams.egofm.de/egoFM-hq" },
     { "name": "Bayern 3", "url": "https://dispatcher.rndfnk.com/br/br3/live/mp3/mid" }
   ]
 }
@@ -198,6 +198,7 @@ and Radio Paradise are used by `poc/` and the smoke test:
 | Radio Paradise | `https://stream.radioparadise.com/mp3-128` | 128k, 44.1 kHz |
 | Radio Gong 96.3 | `https://radiogong-live.cast.addradio.de/radiogong/live/mp3/high` | 192k, 44.1 kHz |
 | Antenne Bayern | `https://stream.antenne.de/antenne` | 128k, 44.1 kHz, bursts about 30 s on connect |
+| egoFM | `https://streams.egofm.de/egoFM-hq` | 44.1 kHz, redirects to `cast.egofm.de`, bursts about 10 s on connect |
 | Bayern 3 | `https://dispatcher.rndfnk.com/br/br3/live/mp3/mid` | 128k, 48 kHz (resampled) |
 
 ## Measured on a HomePod mini (2026-12-22, silent test)
