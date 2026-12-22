@@ -51,6 +51,21 @@ npm pack                           # prepack runs build + test
      (`"Received command:"` entries); the event channel is private. A library update can break this.
 - `connect()`'s `signal` is the session lifetime, not a connect timeout: use a separate controller + timer.
 
+## Parked: now-playing info (researched 2026-12-22)
+
+Showing station/song on the HomePod and in Control Center. Parked until `@apple-protocols/airplay` supports it.
+
+- **Library gap (1.0.0-beta.2):** `setMetadata`/`setArtwork` exist only for AirPlay 1 (`/raop`, DAAP via `SET_PARAMETER`).
+  For AirPlay 2, `ControlChannel.setParameter` sends text parameters only. Metadata would have to go over the audio
+  session's connection with the current RTP time, but `AudioPlayback` keeps both private (public: `ended`, `signal`,
+  `stats`, `stop()`). Needed upstream: roughly `playback.setMetadata({title, artist, album})` and `playback.setArtwork(image)`.
+- **Unverified:** whether a HomePod shows DAAP metadata on an AirPlay 2 stream, or needs MediaRemote (MRP), which is a much bigger job.
+- **Our side, once supported:** request ICY metadata (`Icy-MetaData: 1`), strip it before the MP3 decoder, parse the title,
+  and delay it by the playback buffer (up to 20 s). Radio Gong, egoFM and Bayern 3 all return `icy-metaint`; whether
+  they send real song titles is unchecked.
+- **Next step:** feature request at https://github.com/basmilius/apple-protocols, along with the two workarounds above.
+  Nothing has been filed yet; the user reviews drafts before anything is posted.
+
 ## Repository hygiene (public repo, published on npm)
 
 - No personal data in commits: no real names, emails, home IPs, MAC addresses, device names of family members,

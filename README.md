@@ -141,8 +141,8 @@ Run Homebridge in debug mode (`-D`, or the UI's "Homebridge Debug Mode" setting)
 - **MP3 only.** 48 kHz streams are resampled to 44.1 kHz with a simple linear resampler. Fine for
   radio, but not audiophile quality.
 - **One HomePod per plugin instance.** No multi-room or stereo-pair grouping.
-- **About 2 s to start, about 2.5 s to switch** (stream buffering and AirPlay setup). There is no
-  now-playing info or artwork on the HomePod.
+- **About 2 s to start, about 2.5 s to switch** (stream buffering and AirPlay setup).
+- **No now-playing info or artwork** on the HomePod. The AirPlay library can't send it on AirPlay 2 streams yet.
 - If a station's server closes the stream, the plugin does not reconnect automatically.
 - Built on `@apple-protocols/airplay` **1.0.0-beta.2**, a beta. Versions are pinned exactly.
 
